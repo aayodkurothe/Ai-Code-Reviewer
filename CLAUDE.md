@@ -220,7 +220,7 @@ Ai-Code-Reviewer/
 - [x] Phase 2 — Structured JSON output (branch `phase-2-structured-json`)
 - [x] Phase 3 — Static analysis + LLM (branch `phase-3-static-analysis`)
 - [x] Phase 4 — Caching (branch `phase-4-caching`)
-- [ ] Phase 5 — Web UI
+- [x] Phase 5 — Web UI (branch `phase-5-web-ui`)
 - [ ] Phase 6 — Azure deployment
 - [ ] Phase 7 — Blob trigger
 - [ ] Phase 8 — GitHub Actions
@@ -258,3 +258,9 @@ Ai-Code-Reviewer/
   `review-cache` container (auto-created; Phase 6 deploy should create it too) as
   `<hash>.json` → `{"report_filename": ...}`. Parse-error results are not cached. Reports
   now store `code_sha256`. Responses have `"cached": true|false`.
+- Phase 5: `GET /api/ui` serves `ui.html` (read from next to `function_app.py`, so it
+  must be deployed with the app). The response now also includes `strengths`. The page
+  has an optional "Function key" field (sent as `x-functions-key`, stored in the
+  browser's localStorage) ready for Phase 6, and a "force" checkbox for `?force=true`.
+  Checked in Chrome against the local host: buggy.py renders score, summary, strengths
+  and High/Low groups with bandit/llm source badges.
