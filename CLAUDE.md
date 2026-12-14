@@ -222,9 +222,10 @@ Ai-Code-Reviewer/
 - [x] Phase 4 — Caching (branch `phase-4-caching`)
 - [x] Phase 5 — Web UI (branch `phase-5-web-ui`)
 - [ ] Phase 6 — Azure deployment — **pending Azure access** (skipped for now)
-- [ ] Phase 7 — Blob trigger — **pending Azure access** (skipped for now)
+- [x] Phase 7 — Blob trigger, done locally with Azurite (branch `phase-7-blob-trigger`);
+  checking it on real Azure Storage is **pending Azure access**
 - [~] Phase 8 — GitHub Actions: CI workflow done (branch `phase-8-ci`); PR review bot
-  (`pr-review.yml`) not done yet: it needs the deployed function from Phase 6
+  (`pr-review.yml`) — **pending Azure access** (needs the deployed function from Phase 6)
 - [x] Phase 9 — Bicep IaC (branch `phase-9-bicep`): written and compiled in CI, **not deployed**
 - [x] Phase 10 — Portfolio polish (branch `phase-10-polish`)
 
@@ -284,7 +285,25 @@ Ai-Code-Reviewer/
   for `samples/buggy.py`; `docs/sample-response.json` is built from it. Added
   `.funcignore` so publishing uploads only the app files (keeps `ui.html`).
   Optional Key Vault + Managed Identity skipped: needs Azure access.
+- Phase 7 (done 2026-12-15, after 8–10, while waiting for Azure access): the review
+  pipeline moved from `function_app.py` to `pipeline.py` so HTTP and blob triggers share
+  it. `review_uploaded_blob` triggers on `incoming-code/{name}` (connection
+  `AzureWebJobsStorage`) and writes `review-reports/<id>-<name>.json` with
+  `"trigger": "blob"` and `"source_blob"`. Non-UTF-8 / empty / oversized blobs are
+  skipped; `LLMUnavailable` is re-raised so the runtime retries (poison queue after 5).
+- Phase 7: with a blob trigger present and `AzureWebJobsStorage` empty, the local host
+  fails at startup ("Secret initialization from Blob storage failed"). So the trigger is
+  only registered when an `AzureWebJobsStorage*` setting is non-empty; without Azurite
+  the app is HTTP-only as before. The check is case-insensitive: Windows upper-cases
+  env var names (`AZUREWEBJOBSSTORAGE`), which a first version missed.
+- Phase 7: Azurite 3.38.0 installed with `npm i -g azurite` (its `.cmd` is in
+  `%APPDATA%\npm`, which is not on Git Bash's PATH). Run with `--skipApiVersionCheck`
+  (the blob SDK is newer than Azurite's API version) and `--location ~/azurite-data`.
+  Env vars override `local.settings.json` in Core Tools, so the test used
+  `AzureWebJobsStorage=UseDevelopmentStorage=true AZURE_STORAGE_CONNECTION_STRING=... func start`.
+  Verified: `scripts/upload_blob.py samples/buggy.py` → report in Azurite with B605,
+  B105 and the ZeroDivisionError; re-upload reuses the cached report.
 - Still to do when Azure access is available: Phase 6 (deploy script, `FUNCTION` auth
-  except `/api/ui`, publish, cleanup script), Phase 7 (blob trigger + Azurite docs),
-  Phase 8 part 2 (`pr-review.yml` + `REVIEWER_URL`/`REVIEWER_KEY` secrets), then update
-  the README "Deploy to Azure" status and Future work.
+  except `/api/ui`, publish, cleanup script), a live check of the blob trigger on Azure
+  Storage, Phase 8 part 2 (`pr-review.yml` + `REVIEWER_URL`/`REVIEWER_KEY` secrets), then
+  update the README "Deploy to Azure" status and Future work.

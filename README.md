@@ -34,9 +34,12 @@ or return text a program can't use. This project uses both:
 - **Resilient**: 60 s timeout and 3 retries on the LLM; provider outages return a clear
   `503 "LLM temporarily unavailable, try again"`, not a generic 500.
 - **Web UI**: one self-contained HTML page at `/api/ui`, with no framework and no build step.
+- **Event-driven reviews**: upload a file to the `incoming-code` blob container and a
+  blob trigger writes its report to `review-reports`; no HTTP call needed. Runs locally
+  on the free Azurite emulator.
 - **Storage that works anywhere**: Azure Blob Storage when configured, otherwise a local
   folder (kept outside the repo so the Functions host doesn't restart mid-request).
-- **Tested and CI'd**: 59 offline tests (LLM and tools mocked), ruff lint, Python
+- **Tested and CI'd**: 71 offline tests (LLM and tools mocked), ruff lint, Python
   3.11–3.13 matrix, plus a Bicep compile check on every pull request.
 - **Infrastructure as Code**: Bicep template for the Azure resources.
 
@@ -45,6 +48,7 @@ or return text a program can't use. This project uses both:
 ```mermaid
 flowchart LR
     client["Client<br/>curl · web UI · CI"] -->|"POST /api/review-code"| fn["Azure Function<br/>function_app.py"]
+    upload["File uploaded to<br/>incoming-code"] -->|"blob trigger"| fn
     fn --> validate["Validate input<br/>sanitise filename"]
     validate --> cache{"Cache hit?<br/>SHA-256 of code"}
     cache -->|yes| cached["Saved report<br/>cached: true"]
@@ -57,7 +61,7 @@ flowchart LR
     cached --> result
 ```
 
-Request flow:
+Request flow (the HTTP endpoint and the blob trigger share `pipeline.py`):
 
 1. Validate the body, cap the size (50,000 characters), sanitise the filename.
 2. Hash code + model + extension and check the cache (`cache.py`).
@@ -85,7 +89,8 @@ Switching LLM provider only takes three settings (`LLM_API_KEY`, `LLM_BASE_URL`,
 ## Project structure
 
 ```
-├── function_app.py        # HTTP endpoints (thin): review-code, get-report, ui
+├── function_app.py        # triggers (thin): review-code, get-report, ui, blob trigger
+├── pipeline.py            # the review pipeline shared by HTTP and blob triggers
 ├── llm.py                 # prompt, LLM call, JSON parsing, retry, merge with tool findings
 ├── schemas.py             # Pydantic models: Issue, Review
 ├── analyzers.py           # ruff + bandit runners and normalisation
@@ -95,6 +100,7 @@ Switching LLM provider only takes three settings (`LLM_API_KEY`, `LLM_BASE_URL`,
 ├── ui.html                # web UI served by /api/ui
 ├── samples/buggy.py       # file with planted bugs
 ├── scripts/review.sh      # send a file to the function with curl
+├── scripts/upload_blob.py # upload a file to incoming-code and wait for its report
 ├── tests/                 # pytest suite (offline)
 ├── infra/                 # Bicep template + parameters
 ├── docs/                  # sample report and API response
@@ -133,18 +139,64 @@ Reports are written to `~/ai-reviewer-data` (set `LOCAL_DATA_DIR` to change it).
 `AZURE_STORAGE_CONNECTION_STRING` to use Blob Storage instead, e.g.
 `UseDevelopmentStorage=true` with the Azurite emulator.
 
+### Event-driven reviews with Azurite (optional, free)
+
+The blob trigger needs a storage account. Locally that is **Azurite**, Microsoft's free
+Storage emulator; no Azure account needed. Without it, the app simply runs HTTP-only
+(the trigger is only registered when `AzureWebJobsStorage` is set, because the
+Functions host won't start with a non-HTTP trigger and no storage).
+
+1. Install and start Azurite (keep its data outside the repo):
+
+   ```bash
+   npm install -g azurite          # or install the "Azurite" VS Code extension
+   azurite --silent --skipApiVersionCheck --location ~/azurite-data
+   ```
+
+2. In `local.settings.json`, set:
+
+   ```json
+   "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+   "AZURE_STORAGE_CONNECTION_STRING": "UseDevelopmentStorage=true"
+   ```
+
+   The second line makes reports go to Azurite too; leave it out to keep them in
+   `~/ai-reviewer-data`.
+
+3. `func start`. The startup list now includes `review_uploaded_blob: blobTrigger`.
+
+4. Upload a file and wait for its report:
+
+   ```bash
+   python scripts/upload_blob.py samples/buggy.py
+   ```
+
+   ```
+   Uploaded samples\buggy.py -> incoming-code/buggy.py; waiting for the report...
+   Report: review-reports/20261214_214617-22d420a4-buggy.py.json
+   Score: 25  parse_error: False
+     High   line 10 [bandit] B605: start process with a shell
+     High   line 5 [llm] ZeroDivisionError on empty list
+     Medium line 8 [bandit] B105: hardcoded password string
+   ```
+
+   You can also upload with Azure Storage Explorer. Reports from the trigger contain
+   `"trigger": "blob"` and `"source_blob"`. Non-UTF-8, empty or oversized files are
+   skipped (see the function logs). If the LLM is down, the runtime retries the blob
+   (5 attempts by default).
+
 ### Tests
 
 ```bash
-python -m pytest        # 59 tests, no network or API key needed
+python -m pytest        # 71 tests, no network, API key or Azurite needed
 python -m ruff check .
 ```
 
 ## Deploy to Azure
 
 > **Status:** the Bicep template is written and compiled in CI but **not deployed yet**
-> (Azure access pending). The deploy script, function-key auth and the blob trigger are
-> the next steps; see [Future work](#future-work).
+> (Azure access pending). The deploy script and function-key auth are the next step; the
+> blob trigger already works locally with Azurite. See [Future work](#future-work).
 
 `infra/main.bicep` creates a storage account (with `code-files`, `review-reports`,
 `review-cache` and `incoming-code` containers), a Linux Consumption plan and the Function
@@ -225,11 +277,15 @@ raw tool findings, model name, token usage and a SHA-256 of the code.
 - **No authentication yet**: endpoints are anonymous, which is fine locally. Function-key
   auth comes with the Azure deployment.
 - **Cache never expires**: a changed prompt needs `?force=true` to refresh old results.
+  Re-uploading identical code to `incoming-code` reuses the cached report, so no new
+  report file appears.
+- **Blob trigger latency**: the default (polling) blob trigger can take minutes to fire
+  on a Consumption plan in Azure; locally with Azurite it fires within seconds.
 
 ## Future work
 
-- Azure deployment script with function-key auth, and a blob trigger that reviews files
-  uploaded to `incoming-code`.
+- Azure deployment script with function-key auth, then run the blob trigger against the
+  real storage account (Event Grid-based blob trigger for faster pickup).
 - GitHub Action that reviews changed files in a pull request, posts a comment, and fails
   the check on High issues.
 - Key Vault reference for the API key with a managed identity.
