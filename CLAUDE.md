@@ -221,9 +221,10 @@ Ai-Code-Reviewer/
 - [x] Phase 3 — Static analysis + LLM (branch `phase-3-static-analysis`)
 - [x] Phase 4 — Caching (branch `phase-4-caching`)
 - [x] Phase 5 — Web UI (branch `phase-5-web-ui`)
-- [ ] Phase 6 — Azure deployment
-- [ ] Phase 7 — Blob trigger
-- [ ] Phase 8 — GitHub Actions
+- [ ] Phase 6 — Azure deployment — **pending Azure access** (skipped for now)
+- [ ] Phase 7 — Blob trigger — **pending Azure access** (skipped for now)
+- [~] Phase 8 — GitHub Actions: CI workflow done (branch `phase-8-ci`); PR review bot
+  (`pr-review.yml`) not done yet: it needs the deployed function from Phase 6
 - [ ] Phase 9 — Bicep IaC
 - [ ] Phase 10 — Portfolio polish
 
@@ -264,3 +265,9 @@ Ai-Code-Reviewer/
   browser's localStorage) ready for Phase 6, and a "force" checkbox for `?force=true`.
   Checked in Chrome against the local host: buggy.py renders score, summary, strengths
   and High/Low groups with bandit/llm source badges.
+- Phases 6 and 7 skipped on 2026-12-15 at the user's request: Azure access is pending.
+  Phases 8 (CI only), 9 (Bicep written, not deployed) and 10 were done before them.
+- Phase 8: `ci.yml` runs `ruff check` + `pytest` on Python 3.11, 3.12 and 3.13 for every
+  PR and for pushes to `main`; no secrets needed. A project `ruff.toml` pins the lint
+  rules (`E4,E7,E9,F,B`) because a global ruff config on the dev machine enables many
+  more. `pr-review.yml` is left for after Phase 6 (needs `REVIEWER_URL`/`REVIEWER_KEY`).
