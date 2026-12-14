@@ -225,7 +225,7 @@ Ai-Code-Reviewer/
 - [ ] Phase 7 — Blob trigger — **pending Azure access** (skipped for now)
 - [~] Phase 8 — GitHub Actions: CI workflow done (branch `phase-8-ci`); PR review bot
   (`pr-review.yml`) not done yet: it needs the deployed function from Phase 6
-- [ ] Phase 9 — Bicep IaC
+- [x] Phase 9 — Bicep IaC (branch `phase-9-bicep`): written and compiled in CI, **not deployed**
 - [ ] Phase 10 — Portfolio polish
 
 ### Notes / changes from plan
@@ -271,3 +271,10 @@ Ai-Code-Reviewer/
   PR and for pushes to `main`; no secrets needed. A project `ruff.toml` pins the lint
   rules (`E4,E7,E9,F,B`) because a global ruff config on the dev machine enables many
   more. `pr-review.yml` is left for after Phase 6 (needs `REVIEWER_URL`/`REVIEWER_KEY`).
+- Phase 9: `infra/main.bicep` + `infra/main.bicepparam` (the key comes from the
+  `LLM_API_KEY` env var via `readEnvironmentVariable`, never a file). Also creates the
+  `review-cache` (Phase 4) and `incoming-code` (Phase 7) containers. `az`/Bicep are not
+  installed on the dev machine, so the CI job `bicep` compiles both files on GitHub's
+  runner instead (no login). Usage is in `infra/README.md`. Microsoft now recommends
+  Flex Consumption for new apps; the template keeps Linux Consumption (Y1) per the plan,
+  so re-check at deploy time. When Phase 6 is done, deploy-azure.sh should match it.
