@@ -1,7 +1,7 @@
 """
 AI Code Review Assistant - Azure Functions (Python v2 model), free-tier version.
 
-POST /api/review-code   {"filename": "x.py", "code_content": "..."}
+POST /api/review-code[?force=true]   {"filename": "x.py", "code_content": "..."}
 GET  /api/get-report?report_filename=...
 """
 
@@ -15,8 +15,10 @@ import uuid
 import azure.functions as func
 
 import analyzers
+import cache
 import llm
 import storage
+from schemas import SEVERITIES
 from utils import safe_name
 
 # ANONYMOUS locally. When you deploy to Azure, change to func.AuthLevel.FUNCTION
@@ -31,6 +33,39 @@ def json_response(body: dict, status: int = 200) -> func.HttpResponse:
     return func.HttpResponse(
         json.dumps(body, indent=2), status_code=status, mimetype="application/json"
     )
+
+
+def summarize(report: dict, report_filename: str, cached: bool) -> dict:
+    """Build the API response from a saved report (fresh or from the cache)."""
+    response = {
+        "status": "success",
+        "filename": report["filename"],
+        "report_filename": report_filename,
+        "cached": cached,
+        "parse_error": report["parse_error"],
+        "static_analysis": report.get("static_analysis"),
+    }
+    review = report.get("review")
+    if review:
+        counts = {s: 0 for s in SEVERITIES}
+        for issue in review["issues"]:
+            counts[issue["severity"]] += 1
+        response.update(
+            summary=review["summary"],
+            score=review["score"],
+            severity_counts=counts,
+            issues=review["issues"],
+        )
+    else:
+        raw = report.get("raw_review", "")
+        response.update(
+            summary=raw[:500] + ("..." if len(raw) > 500 else ""),
+            score=None,
+            severity_counts=None,
+            # The LLM reply was unusable, but the tool findings are still real.
+            issues=report.get("static_findings", []),
+        )
+    return response
 
 
 @app.route(route="review-code", methods=["POST"])
@@ -50,6 +85,17 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
         )
 
     name = safe_name(filename)
+    model = os.environ.get("LLM_MODEL", "")
+    key = cache.cache_key(code_content, model, name)
+
+    # ?force=true skips the cache and always asks the LLM again.
+    force = req.params.get("force", "").lower() in ("1", "true", "yes")
+    if not force:
+        hit = cache.lookup(key)
+        if hit:
+            report_filename, report = hit
+            return json_response(summarize(report, report_filename, cached=True))
+
     now = datetime.datetime.now(datetime.timezone.utc)
     review_id = f"{now.strftime('%Y%m%d_%H%M%S')}-{uuid.uuid4().hex[:8]}"
 
@@ -64,7 +110,8 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
             "review_id": review_id,
             "filename": name,
             "review_timestamp": now.isoformat(),
-            "model": os.environ.get("LLM_MODEL"),
+            "model": model,
+            "code_sha256": key,
             "parse_error": result["parse_error"],
             "review": review.model_dump() if review else None,
             "static_analysis": static_status,
@@ -87,30 +134,14 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
         logging.exception("Code review failed")
         return json_response({"error": "Review failed. Check the function logs."}, 500)
 
-    response = {
-        "status": "success",
-        "filename": name,
-        "report_filename": report_filename,
-        "parse_error": result["parse_error"],
-        "static_analysis": static_status,
-    }
-    if review:
-        response.update(
-            summary=review.summary,
-            score=review.score,
-            severity_counts=review.severity_counts(),
-            issues=[issue.model_dump() for issue in review.issues],
-        )
-    else:
-        raw = result["raw"]
-        response.update(
-            summary=raw[:500] + ("..." if len(raw) > 500 else ""),
-            score=None,
-            severity_counts=None,
-            # The LLM reply was unusable, but the tool findings are still real.
-            issues=static_findings,
-        )
-    return json_response(response)
+    # Only cache good reviews: after a parse error the next request should retry.
+    if not result["parse_error"]:
+        try:
+            cache.store(key, report_filename)
+        except Exception:
+            logging.warning("Could not write cache entry", exc_info=True)
+
+    return json_response(summarize(report, report_filename, cached=False))
 
 
 @app.route(route="get-report", methods=["GET"])
