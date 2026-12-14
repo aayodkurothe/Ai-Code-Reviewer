@@ -12,8 +12,7 @@ from pathlib import Path
 
 CODE_CONTAINER = "code-files"
 REPORT_CONTAINER = "review-reports"
-LOCAL_ROOT = Path(os.environ.get("LOCAL_DATA_DIR", "data"))
-
+LOCAL_ROOT = Path(os.environ.get("LOCAL_DATA_DIR", str(Path.home() / "ai-reviewer-data")))
 
 class NotFound(Exception):
     pass
