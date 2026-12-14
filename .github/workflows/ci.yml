@@ -40,3 +40,18 @@ jobs:
 
       - name: Run tests
         run: python -m pytest -v
+
+  bicep:
+    name: Build Bicep (no deployment)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # Compiles and lints the template offline. No Azure login, nothing is deployed.
+      - name: Build template and parameters
+        env:
+          LLM_API_KEY: placeholder-not-a-real-key # only so readEnvironmentVariable resolves
+        run: |
+          az bicep install
+          az bicep build --file infra/main.bicep --stdout > /dev/null
+          az bicep build-params --file infra/main.bicepparam --stdout > /dev/null
