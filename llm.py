@@ -22,6 +22,15 @@ Also mention what the code does well."""
 
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
+# The Gemini free tier sometimes answers 503/429 or is slow. The openai client
+# retries these itself (with backoff) before giving up.
+TIMEOUT_SECONDS = 60
+MAX_RETRIES = 3
+
+
+class LLMUnavailable(Exception):
+    """The LLM could not be reached after all retries (timeout, 429, 5xx...)."""
+
 
 def build_messages(filename: str, code: str) -> list:
     return [
@@ -36,15 +45,26 @@ def get_client():
     return OpenAI(
         api_key=os.environ["LLM_API_KEY"],
         base_url=os.environ.get("LLM_BASE_URL", DEFAULT_BASE_URL),
+        timeout=TIMEOUT_SECONDS,
+        max_retries=MAX_RETRIES,
     )
 
 
 def review(filename: str, code: str):
-    """Return (review_text, usage_dict_or_None)."""
-    response = get_client().chat.completions.create(
-        model=os.environ["LLM_MODEL"],
-        messages=build_messages(filename, code),
-    )
+    """Return (review_text, usage_dict_or_None).
+
+    Raises LLMUnavailable if the provider is down, rate limited or too slow.
+    """
+    import openai
+
+    try:
+        response = get_client().chat.completions.create(
+            model=os.environ["LLM_MODEL"],
+            messages=build_messages(filename, code),
+        )
+    except (openai.APIConnectionError, openai.RateLimitError, openai.InternalServerError) as exc:
+        # APIConnectionError also covers timeouts. Log the type only, never the key.
+        raise LLMUnavailable(type(exc).__name__) from exc
     text = response.choices[0].message.content or ""
     usage = None
     if response.usage:

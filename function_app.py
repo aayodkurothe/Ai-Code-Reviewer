@@ -71,6 +71,9 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
         }
         report_filename = f"{review_id}-{name}.json"
         storage.save(storage.REPORT_CONTAINER, report_filename, json.dumps(report, indent=2))
+    except llm.LLMUnavailable as exc:
+        logging.warning("LLM unavailable after retries: %s", exc)
+        return json_response({"error": "LLM temporarily unavailable, try again"}, 503)
     except Exception:
         logging.exception("Code review failed")
         return json_response({"error": "Review failed. Check the function logs."}, 500)
