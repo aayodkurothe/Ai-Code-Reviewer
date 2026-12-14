@@ -3,6 +3,7 @@ AI Code Review Assistant - Azure Functions (Python v2 model), free-tier version.
 
 POST /api/review-code[?force=true]   {"filename": "x.py", "code_content": "..."}
 GET  /api/get-report?report_filename=...
+GET  /api/ui                               simple web page (ui.html)
 """
 
 import datetime
@@ -11,6 +12,7 @@ import logging
 import os
 import re
 import uuid
+from pathlib import Path
 
 import azure.functions as func
 
@@ -27,6 +29,7 @@ app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 
 MAX_CODE_CHARS = 50_000
 REPORT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+\.json$")
+UI_PAGE = Path(__file__).parent / "ui.html"
 
 
 def json_response(body: dict, status: int = 200) -> func.HttpResponse:
@@ -52,6 +55,7 @@ def summarize(report: dict, report_filename: str, cached: bool) -> dict:
             counts[issue["severity"]] += 1
         response.update(
             summary=review["summary"],
+            strengths=review.get("strengths", []),
             score=review["score"],
             severity_counts=counts,
             issues=review["issues"],
@@ -60,6 +64,7 @@ def summarize(report: dict, report_filename: str, cached: bool) -> dict:
         raw = report.get("raw_review", "")
         response.update(
             summary=raw[:500] + ("..." if len(raw) > 500 else ""),
+            strengths=[],
             score=None,
             severity_counts=None,
             # The LLM reply was unusable, but the tool findings are still real.
@@ -157,3 +162,14 @@ def get_report(req: func.HttpRequest) -> func.HttpResponse:
         logging.exception("Report retrieval failed")
         return json_response({"error": "Could not read report. Check the function logs."}, 500)
     return json_response(json.loads(data))
+
+
+@app.route(route="ui", methods=["GET"])
+def ui(req: func.HttpRequest) -> func.HttpResponse:
+    """Serve the single-page web UI. It calls /api/review-code from the browser."""
+    return func.HttpResponse(
+        UI_PAGE.read_text(encoding="utf-8"),
+        mimetype="text/html",
+        charset="utf-8",
+        headers={"Cache-Control": "no-cache"},
+    )

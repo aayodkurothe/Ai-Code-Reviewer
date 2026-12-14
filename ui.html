@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Code Reviewer</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5d6675; --border: #d9dde3;
+    --accent: #2f5fd0; --accent-text: #ffffff; --code-bg: #f0f2f5;
+    --high: #c62828; --high-bg: #fdecea; --medium: #9a5b00; --medium-bg: #fff4e0;
+    --low: #2b5c9e; --low-bg: #e8f0fb; --good: #1f7a3d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c; --panel: #1c2027; --text: #e4e7ec; --muted: #9aa3b2; --border: #2e343e;
+      --accent: #5b8def; --accent-text: #0d1117; --code-bg: #242933;
+      --high: #ff8a80; --high-bg: #3a1f1f; --medium: #ffc266; --medium-bg: #382c17;
+      --low: #8ab4f8; --low-bg: #1d2a3d; --good: #6fd08c;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  .subtitle { color: var(--muted); margin: 0 0 20px; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px; margin-bottom: 16px;
+  }
+  label { display: block; font-weight: 600; margin-bottom: 4px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+  .row > div { flex: 1 1 220px; }
+  input[type=text], input[type=password], textarea {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
+    background: var(--panel); color: var(--text); font: inherit;
+  }
+  textarea {
+    min-height: 280px; resize: vertical; tab-size: 4;
+    font: 13px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace; background: var(--code-bg);
+  }
+  .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  button {
+    padding: 9px 18px; border: 0; border-radius: 6px; font: inherit; font-weight: 600;
+    background: var(--accent); color: var(--accent-text); cursor: pointer;
+  }
+  button:disabled { opacity: .6; cursor: progress; }
+  .hint { color: var(--muted); font-size: .875rem; }
+  details summary { cursor: pointer; color: var(--muted); font-size: .875rem; }
+  #status { min-height: 1.5em; }
+  .error { color: var(--high); background: var(--high-bg); padding: 10px 12px; border-radius: 6px; }
+  .overview { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+  .score { font-size: 2.6rem; font-weight: 700; line-height: 1; min-width: 3ch; }
+  .score small { font-size: 1rem; color: var(--muted); font-weight: 400; }
+  .counts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .badge {
+    display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: .8rem;
+    font-weight: 600; white-space: nowrap;
+  }
+  .sev-High { color: var(--high); background: var(--high-bg); }
+  .sev-Medium { color: var(--medium); background: var(--medium-bg); }
+  .sev-Low { color: var(--low); background: var(--low-bg); }
+  .tag { color: var(--muted); background: var(--code-bg); }
+  .meta { color: var(--muted); font-size: .85rem; margin-top: 8px; }
+  h2 { font-size: 1.1rem; margin: 20px 0 8px; display: flex; gap: 8px; align-items: center; }
+  .issue { border-left: 4px solid var(--border); padding: 10px 12px; margin-bottom: 10px; }
+  .issue.High { border-left-color: var(--high); }
+  .issue.Medium { border-left-color: var(--medium); }
+  .issue.Low { border-left-color: var(--low); }
+  .issue-head { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+  .issue-title { font-weight: 600; }
+  .issue p { margin: 6px 0 0; }
+  .suggestion { white-space: pre-wrap; background: var(--code-bg); padding: 8px; border-radius: 6px; }
+  ul.strengths { margin: 6px 0 0; padding-left: 20px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>AI Code Reviewer</h1>
+  <p class="subtitle">Static analysis (ruff + bandit) plus an LLM review. Paste code or load a file.</p>
+
+  <form class="panel" id="form">
+    <div class="row">
+      <div>
+        <label for="filename">File name</label>
+        <input type="text" id="filename" value="example.py" required>
+      </div>
+      <div>
+        <label for="file">…or load a file</label>
+        <input type="file" id="file">
+      </div>
+    </div>
+    <label for="code">Code</label>
+    <textarea id="code" spellcheck="false" required placeholder="Paste your code here"></textarea>
+    <details>
+      <summary>Options</summary>
+      <div class="row" style="margin-top:8px">
+        <div>
+          <label for="key">Function key</label>
+          <input type="password" id="key" autocomplete="off"
+                 placeholder="Only needed on Azure (kept in this browser only)">
+        </div>
+      </div>
+      <label class="hint"><input type="checkbox" id="force"> Ignore the cache and review again</label>
+    </details>
+    <div class="actions">
+      <button type="submit" id="submit">Review</button>
+      <span class="hint">Ctrl+Enter to submit. A review usually takes 5–20 seconds.</span>
+    </div>
+  </form>
+
+  <div id="status" role="status" aria-live="polite"></div>
+  <section id="result" class="hidden"></section>
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const SEVERITIES = ["High", "Medium", "Low"];
+  const keyInput = $("key");
+  keyInput.value = localStorage.getItem("reviewerKey") || "";
+
+  // Build DOM with textContent only, so code and LLM text can never inject HTML.
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "class") node.className = v; else node.setAttribute(k, v);
+    }
+    for (const child of children) {
+      if (child == null) continue;
+      node.append(typeof child === "string" || typeof child === "number" ? String(child) : child);
+    }
+    return node;
+  }
+
+  $("file").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    $("filename").value = file.name;
+    $("code").value = await file.text();
+  });
+
+  $("code").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("form").requestSubmit();
+    if (e.key === "Tab") {  // insert spaces instead of leaving the textarea
+      e.preventDefault();
+      const t = e.target, s = t.selectionStart;
+      t.setRangeText("    ", s, t.selectionEnd, "end");
+    }
+  });
+
+  $("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const button = $("submit"), status = $("status"), result = $("result");
+    const key = keyInput.value.trim();
+    localStorage.setItem("reviewerKey", key);
+    button.disabled = true;
+    result.classList.add("hidden");
+    status.replaceChildren(el("span", { class: "hint" }, "Reviewing…"));
+
+    const headers = { "Content-Type": "application/json" };
+    if (key) headers["x-functions-key"] = key;
+    const url = "/api/review-code" + ($("force").checked ? "?force=true" : "");
+    try {
+      const resp = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ filename: $("filename").value, code_content: $("code").value }),
+      });
+      let data;
+      try { data = await resp.json(); } catch { data = {}; }
+      if (!resp.ok) {
+        const msg = data.error || (resp.status === 401 ? "Missing or wrong function key" : resp.statusText);
+        throw new Error(`${resp.status}: ${msg}`);
+      }
+      status.replaceChildren();
+      render(data);
+    } catch (err) {
+      status.replaceChildren(el("div", { class: "error" }, "Review failed — " + err.message));
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  function scoreColor(score) {
+    if (score == null) return "var(--muted)";
+    if (score >= 80) return "var(--good)";
+    if (score >= 50) return "var(--medium)";
+    return "var(--high)";
+  }
+
+  function render(data) {
+    const result = $("result");
+    const counts = data.severity_counts || {};
+    const score = el("div", { class: "score" }, data.score ?? "–", el("small", {}, " / 100"));
+    score.style.color = scoreColor(data.score);
+
+    const overview = el("div", { class: "panel" },
+      el("div", { class: "overview" },
+        score,
+        el("div", { class: "counts" },
+          ...SEVERITIES.map((s) => el("span", { class: `badge sev-${s}` }, `${counts[s] ?? 0} ${s}`))),
+      ),
+      el("p", {}, data.summary || ""),
+      (data.strengths || []).length
+        ? el("div", {}, el("strong", {}, "Strengths"),
+            el("ul", { class: "strengths" }, ...data.strengths.map((s) => el("li", {}, s))))
+        : null,
+      data.parse_error
+        ? el("p", { class: "error" }, "The LLM reply could not be parsed; showing static analysis findings only.")
+        : null,
+      el("div", { class: "meta" },
+        data.cached ? "Served from cache · " : "",
+        "Static analysis: ",
+        Object.entries(data.static_analysis || {}).map(([t, s]) => `${t} ${s}`).join(", ") || "n/a",
+        " · Report: ", data.report_filename || ""),
+    );
+
+    const groups = SEVERITIES.map((sev) => {
+      const issues = (data.issues || []).filter((i) => i.severity === sev);
+      if (!issues.length) return null;
+      return el("div", {},
+        el("h2", {}, el("span", { class: `badge sev-${sev}` }, sev), `${issues.length} issue(s)`),
+        ...issues.map(renderIssue));
+    });
+
+    const none = (data.issues || []).length ? null
+      : el("p", { class: "panel" }, "No issues found.");
+    result.replaceChildren(overview, ...groups.filter(Boolean), none);
+    result.classList.remove("hidden");
+  }
+
+  function renderIssue(issue) {
+    return el("div", { class: `panel issue ${issue.severity}` },
+      el("div", { class: "issue-head" },
+        el("span", { class: "issue-title" }, issue.title),
+        el("span", { class: "badge tag" }, issue.line ? `line ${issue.line}` : "whole file"),
+        el("span", { class: "badge tag" }, issue.category),
+        el("span", { class: "badge tag" }, issue.source || "llm")),
+      el("p", {}, issue.explanation),
+      issue.suggestion ? el("p", { class: "suggestion" }, issue.suggestion) : null);
+  }
+})();
+</script>
+</body>
+</html>
