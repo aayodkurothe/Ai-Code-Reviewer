@@ -16,6 +16,7 @@ import azure.functions as func
 
 import llm
 import storage
+from utils import safe_name
 
 # ANONYMOUS locally. When you deploy to Azure, change to func.AuthLevel.FUNCTION
 # so callers need a key.
@@ -23,13 +24,6 @@ app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 
 MAX_CODE_CHARS = 50_000
 REPORT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+\.json$")
-
-
-def safe_name(filename: str) -> str:
-    """Keep only a safe base name so nobody can write to odd paths."""
-    name = os.path.basename(filename.replace("\\", "/"))
-    name = re.sub(r"[^A-Za-z0-9._-]", "_", name)
-    return name[:100] or "file"
 
 
 def json_response(body: dict, status: int = 200) -> func.HttpResponse:
@@ -77,6 +71,9 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
         }
         report_filename = f"{review_id}-{name}.json"
         storage.save(storage.REPORT_CONTAINER, report_filename, json.dumps(report, indent=2))
+    except llm.LLMUnavailable as exc:
+        logging.warning("LLM unavailable after retries: %s", exc)
+        return json_response({"error": "LLM temporarily unavailable, try again"}, 503)
     except Exception:
         logging.exception("Code review failed")
         return json_response({"error": "Review failed. Check the function logs."}, 500)

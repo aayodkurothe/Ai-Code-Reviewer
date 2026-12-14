@@ -216,7 +216,7 @@ Ai-Code-Reviewer/
 ## 7. Progress (Claude: update this after every phase)
 
 - [x] Base version working locally (Gemini + local storage)
-- [ ] Phase 1 — Cleanup and tests
+- [x] Phase 1 — Cleanup and tests (branch `phase-1-cleanup-tests`)
 - [ ] Phase 2 — Structured JSON output
 - [ ] Phase 3 — Static analysis + LLM
 - [ ] Phase 4 — Caching
@@ -228,4 +228,11 @@ Ai-Code-Reviewer/
 - [ ] Phase 10 — Portfolio polish
 
 ### Notes / changes from plan
-- (none yet)
+- Phase 1: tests import `function_app` directly (the `azure-functions` package is in the
+  venv) and call the handlers with `func.HttpRequest`, so the endpoints are tested too.
+  `tests/conftest.py` points storage at a temp folder and sets fake LLM settings.
+- Phase 1: the installed `openai` package uses `httpx2`, not `httpx`; tests build fake
+  timeout errors with it. `LLMUnavailable` is raised for timeouts, connection errors,
+  429 and 5xx after the client's own 3 retries.
+- Phase 1: if an old `func start` is still holding port 7071, run
+  `func start --port 7072` and `FUNC_URL=http://localhost:7072 bash review.sh ...`.
