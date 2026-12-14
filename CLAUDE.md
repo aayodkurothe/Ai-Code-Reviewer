@@ -226,7 +226,7 @@ Ai-Code-Reviewer/
 - [~] Phase 8 — GitHub Actions: CI workflow done (branch `phase-8-ci`); PR review bot
   (`pr-review.yml`) not done yet: it needs the deployed function from Phase 6
 - [x] Phase 9 — Bicep IaC (branch `phase-9-bicep`): written and compiled in CI, **not deployed**
-- [ ] Phase 10 — Portfolio polish
+- [x] Phase 10 — Portfolio polish (branch `phase-10-polish`)
 
 ### Notes / changes from plan
 - Phase 1: tests import `function_app` directly (the `azure-functions` package is in the
@@ -236,7 +236,7 @@ Ai-Code-Reviewer/
   timeout errors with it. `LLMUnavailable` is raised for timeouts, connection errors,
   429 and 5xx after the client's own 3 retries.
 - Phase 1: if an old `func start` is still holding port 7071, run
-  `func start --port 7072` and `FUNC_URL=http://localhost:7072 bash review.sh ...`.
+  `func start --port 7072` and `FUNC_URL=http://localhost:7072 bash scripts/review.sh ...`.
 - Phase 2: Gemini's OpenAI endpoint accepts `response_format={"type": "json_object"}`
   (checked live with `gemini-flash-lite-latest`); fence stripping is kept as a fallback.
   Code is sent with line-number prefixes (`  12| ...`) so the model's `line` values are
@@ -278,3 +278,13 @@ Ai-Code-Reviewer/
   runner instead (no login). Usage is in `infra/README.md`. Microsoft now recommends
   Flex Consumption for new apps; the template keeps Linux Consumption (Y1) per the plan,
   so re-check at deploy time. When Phase 6 is done, deploy-azure.sh should match it.
+- Phase 10: README rewritten (problem, features, Mermaid diagram, stack, local + Azure
+  setup, API, screenshot placeholders, limitations, future work). `review.sh` moved to
+  `scripts/review.sh` (new `FORCE=1` option). `docs/sample-report.json` is a real report
+  for `samples/buggy.py`; `docs/sample-response.json` is built from it. Added
+  `.funcignore` so publishing uploads only the app files (keeps `ui.html`).
+  Optional Key Vault + Managed Identity skipped: needs Azure access.
+- Still to do when Azure access is available: Phase 6 (deploy script, `FUNCTION` auth
+  except `/api/ui`, publish, cleanup script), Phase 7 (blob trigger + Azurite docs),
+  Phase 8 part 2 (`pr-review.yml` + `REVIEWER_URL`/`REVIEWER_KEY` secrets), then update
+  the README "Deploy to Azure" status and Future work.

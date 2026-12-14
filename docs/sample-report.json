@@ -1,0 +1,76 @@
+{
+  "review_id": "20261214_193942-98d09222",
+  "filename": "buggy.py",
+  "review_timestamp": "2026-12-14T19:39:42.515344+00:00",
+  "model": "gemini-flash-lite-latest",
+  "code_sha256": "a73a6676c07469d3c83d7c1db72a31401e096681d13595436b721b26e12b6d44",
+  "parse_error": false,
+  "review": {
+    "summary": "The provided code contains critical security vulnerabilities, including a severe command injection flaw and a hardcoded password, alongside a potential ZeroDivisionError bug for empty inputs. While the code is concise, it lacks basic input validation and secure configuration management. Addressing these issues is essential before using this code in any environment.",
+    "strengths": [
+      "The function logic for calculating an average is straightforward and clean when valid data is provided."
+    ],
+    "issues": [
+      {
+        "severity": "High",
+        "category": "security",
+        "line": 10,
+        "title": "B605: start process with a shell / Command Injection",
+        "explanation": "Passing untrusted input directly from input() into os.system allows arbitrary shell command execution, which can lead to complete system compromise.",
+        "suggestion": "Avoid using os.system with shell=True and untrusted input. If system commands must be run, use the subprocess module with a list of arguments and shell=False.",
+        "source": "bandit"
+      },
+      {
+        "severity": "High",
+        "category": "bug",
+        "line": 5,
+        "title": "ZeroDivisionError on empty list",
+        "explanation": "If the 'nums' list is empty, len(nums) will be 0, causing a ZeroDivisionError when dividing by zero.",
+        "suggestion": "Check if the list is empty before performing the division, or handle it gracefully:\n\nif not nums:\n    return 0\nreturn sum(nums) / len(nums)",
+        "source": "llm"
+      },
+      {
+        "severity": "Low",
+        "category": "security",
+        "line": 8,
+        "title": "B105: hardcoded password string",
+        "explanation": "Possible hardcoded password: 'admin123' (bandit confidence: medium)",
+        "suggestion": "Remove hardcoded credentials from the source code and instead load them securely via environment variables or a secret management service.",
+        "source": "bandit"
+      }
+    ],
+    "score": 25
+  },
+  "static_analysis": {
+    "ruff": "ok",
+    "bandit": "ok"
+  },
+  "static_findings": [
+    {
+      "severity": "Low",
+      "category": "security",
+      "line": 8,
+      "title": "B105: hardcoded password string",
+      "explanation": "Possible hardcoded password: 'admin123' (bandit confidence: medium)",
+      "suggestion": "See https://bandit.readthedocs.io/en/1.9.4/plugins/b105_hardcoded_password_string.html",
+      "source": "bandit"
+    },
+    {
+      "severity": "High",
+      "category": "security",
+      "line": 10,
+      "title": "B605: start process with a shell",
+      "explanation": "Starting a process with a shell, possible injection detected, security issue. (bandit confidence: high)",
+      "suggestion": "See https://bandit.readthedocs.io/en/1.9.4/plugins/b605_start_process_with_a_shell.html",
+      "source": "bandit"
+    }
+  ],
+  "metadata": {
+    "code_length": 185,
+    "file_type": "py"
+  },
+  "usage": {
+    "prompt_tokens": 726,
+    "completion_tokens": 485
+  }
+}
