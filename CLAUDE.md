@@ -219,7 +219,7 @@ Ai-Code-Reviewer/
 - [x] Phase 1 — Cleanup and tests (branch `phase-1-cleanup-tests`)
 - [x] Phase 2 — Structured JSON output (branch `phase-2-structured-json`)
 - [x] Phase 3 — Static analysis + LLM (branch `phase-3-static-analysis`)
-- [ ] Phase 4 — Caching
+- [x] Phase 4 — Caching (branch `phase-4-caching`)
 - [ ] Phase 5 — Web UI
 - [ ] Phase 6 — Azure deployment
 - [ ] Phase 7 — Blob trigger
@@ -253,3 +253,8 @@ Ai-Code-Reviewer/
   adds the tool's version back (covered = same line and same source or category). On
   `parse_error` the response still returns the tool findings. `.gitignore` `data/` was
   anchored to `/data/` so `tests/data/` fixtures are tracked.
+- Phase 4: the cache key also includes the file extension (it decides whether ruff/bandit
+  run), so it is SHA-256 of model + extension + code. Index entries live in a separate
+  `review-cache` container (auto-created; Phase 6 deploy should create it too) as
+  `<hash>.json` → `{"report_filename": ...}`. Parse-error results are not cached. Reports
+  now store `code_sha256`. Responses have `"cached": true|false`.
