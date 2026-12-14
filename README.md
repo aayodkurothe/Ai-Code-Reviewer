@@ -1,2 +1,241 @@
-# Ai-Code-Reviewer
-Serverless AI code reviewer using Azure Functions and an LLM
+# AI Code Reviewer
+
+[![CI](https://github.com/aayodkurothe/Ai-Code-Reviewer/actions/workflows/ci.yml/badge.svg)](https://github.com/aayodkurothe/Ai-Code-Reviewer/actions/workflows/ci.yml)
+
+A serverless code review assistant. Send it a source file and it combines **static
+analysis** (ruff + bandit) with an **LLM review** (Google Gemini, free tier) to return a
+structured report: a score, a summary, and a ranked list of issues with line numbers and
+concrete fixes. Built on **Azure Functions** (Python) with **Blob Storage**, designed to
+run entirely on free tiers.
+
+---
+
+## The problem
+
+Linters are precise but narrow: they flag `os.system(...)` but can't explain the attack
+or suggest a better design. LLMs explain well but can miss things, invent line numbers,
+or return text a program can't use. This project uses both:
+
+- the tools supply **reliable findings**,
+- the LLM **confirms, explains, ranks and extends** them,
+- a schema makes the result **machine-readable**, ready for a UI or a CI check.
+
+## Features
+
+- **Hybrid review**: ruff (bugs, undefined names, unused code) and bandit (security)
+  run first; their findings go to the LLM as context. Every issue is tagged with its
+  `source` (`ruff`, `bandit` or `llm`), and tool findings are never silently dropped.
+- **Structured output**: the LLM must answer with JSON validated by Pydantic
+  (`severity`, `category`, `line`, `title`, `explanation`, `suggestion`, `score`).
+  Invalid JSON is retried once with the error; if it still fails, the raw text is kept
+  and `parse_error: true` is returned.
+- **Caching**: identical code + model + file type returns the saved report instantly
+  (`"cached": true`) without an LLM call. `?force=true` re-reviews.
+- **Resilient**: 60 s timeout and 3 retries on the LLM; provider outages return a clear
+  `503 "LLM temporarily unavailable, try again"`, not a generic 500.
+- **Web UI**: one self-contained HTML page at `/api/ui`, with no framework and no build step.
+- **Storage that works anywhere**: Azure Blob Storage when configured, otherwise a local
+  folder (kept outside the repo so the Functions host doesn't restart mid-request).
+- **Tested and CI'd**: 59 offline tests (LLM and tools mocked), ruff lint, Python
+  3.11–3.13 matrix, plus a Bicep compile check on every pull request.
+- **Infrastructure as Code**: Bicep template for the Azure resources.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    client["Client<br/>curl · web UI · CI"] -->|"POST /api/review-code"| fn["Azure Function<br/>function_app.py"]
+    fn --> validate["Validate input<br/>sanitise filename"]
+    validate --> cache{"Cache hit?<br/>SHA-256 of code"}
+    cache -->|yes| cached["Saved report<br/>cached: true"]
+    cache -->|no| static["Static analysis<br/>ruff + bandit<br/>analyzers.py"]
+    static --> llm["LLM review<br/>Gemini via OpenAI-compatible API<br/>llm.py"]
+    llm --> schema{"Valid JSON?<br/>Pydantic, schemas.py"}
+    schema -->|"no: retry once"| llm
+    schema -->|yes| store[("Storage<br/>local folder or Azure Blob<br/>storage.py")]
+    store --> result["JSON response<br/>score · summary · issues"]
+    cached --> result
+```
+
+Request flow:
+
+1. Validate the body, cap the size (50,000 characters), sanitise the filename.
+2. Hash code + model + extension and check the cache (`cache.py`).
+3. Python files: run ruff and bandit on a temp copy (`analyzers.py`), normalise findings.
+4. Ask the LLM for a JSON review, with numbered code lines and the tool findings (`llm.py`).
+5. Validate against the schema (`schemas.py`), re-add any dropped tool finding, sort High → Low.
+6. Save the code and the full report (`storage.py`), update the cache, return the summary.
+
+## Tech stack
+
+| Area | Choice |
+|---|---|
+| Runtime | Azure Functions v4, Python v2 programming model (3.11–3.13) |
+| LLM | Google Gemini free tier (`gemini-flash-lite-latest`) via the `openai` SDK |
+| Static analysis | ruff, bandit |
+| Validation | Pydantic v2 |
+| Storage | Azure Blob Storage / local filesystem |
+| Frontend | Plain HTML + CSS + JavaScript |
+| Tests / CI | pytest, GitHub Actions |
+| IaC | Bicep |
+
+Switching LLM provider only takes three settings (`LLM_API_KEY`, `LLM_BASE_URL`,
+`LLM_MODEL`); any OpenAI-compatible endpoint works.
+
+## Project structure
+
+```
+├── function_app.py        # HTTP endpoints (thin): review-code, get-report, ui
+├── llm.py                 # prompt, LLM call, JSON parsing, retry, merge with tool findings
+├── schemas.py             # Pydantic models: Issue, Review
+├── analyzers.py           # ruff + bandit runners and normalisation
+├── cache.py               # SHA-256 review cache
+├── storage.py             # Azure Blob or local folder
+├── utils.py               # safe_name
+├── ui.html                # web UI served by /api/ui
+├── samples/buggy.py       # file with planted bugs
+├── scripts/review.sh      # send a file to the function with curl
+├── tests/                 # pytest suite (offline)
+├── infra/                 # Bicep template + parameters
+├── docs/                  # sample report and API response
+└── .github/workflows/     # CI
+```
+
+## Run it locally (free)
+
+**Prerequisites:** Python 3.11+, [Azure Functions Core Tools v4](https://learn.microsoft.com/azure/azure-functions/functions-run-local),
+and a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+No Azure account needed.
+
+```bash
+git clone https://github.com/aayodkurothe/Ai-Code-Reviewer.git
+cd Ai-Code-Reviewer
+python -m venv .venv
+source .venv/Scripts/activate        # macOS/Linux: source .venv/bin/activate
+pip install -r requirements-dev.txt
+
+cp local.settings.sample.json local.settings.json
+# edit local.settings.json and paste your key into LLM_API_KEY (this file is git-ignored)
+
+func start
+```
+
+Then, in a second terminal:
+
+```bash
+bash scripts/review.sh samples/buggy.py            # review a file
+FORCE=1 bash scripts/review.sh samples/buggy.py    # skip the cache
+```
+
+or open **http://localhost:7071/api/ui** in a browser.
+
+Reports are written to `~/ai-reviewer-data` (set `LOCAL_DATA_DIR` to change it). Set
+`AZURE_STORAGE_CONNECTION_STRING` to use Blob Storage instead, e.g.
+`UseDevelopmentStorage=true` with the Azurite emulator.
+
+### Tests
+
+```bash
+python -m pytest        # 59 tests, no network or API key needed
+python -m ruff check .
+```
+
+## Deploy to Azure
+
+> **Status:** the Bicep template is written and compiled in CI but **not deployed yet**
+> (Azure access pending). The deploy script, function-key auth and the blob trigger are
+> the next steps; see [Future work](#future-work).
+
+`infra/main.bicep` creates a storage account (with `code-files`, `review-reports`,
+`review-cache` and `incoming-code` containers), a Linux Consumption plan and the Function
+App with its settings. No Azure OpenAI, no paid tiers.
+
+```bash
+az login
+az group create --name rg-ai-reviewer --location centralindia
+export LLM_API_KEY=...   # read from local.settings.json; never commit it
+az deployment group create -g rg-ai-reviewer -f infra/main.bicep -p infra/main.bicepparam
+func azure functionapp publish <functionAppName> --python
+```
+
+Full steps, clean-up and budget alerts: [infra/README.md](infra/README.md).
+
+## API
+
+| Method | Route | Purpose |
+|---|---|---|
+| `POST` | `/api/review-code[?force=true]` | Review a file. Body: `{"filename": "...", "code_content": "..."}` |
+| `GET` | `/api/get-report?report_filename=...` | Full saved report |
+| `GET` | `/api/ui` | Web UI |
+
+```bash
+curl -X POST http://localhost:7071/api/review-code \
+  -H "Content-Type: application/json" \
+  -d '{"filename": "app.py", "code_content": "import os\nos.system(input())\n"}'
+```
+
+Response (shortened; full example in [docs/sample-response.json](docs/sample-response.json)):
+
+```json
+{
+  "status": "success",
+  "report_filename": "20261214_193942-98d09222-buggy.py.json",
+  "cached": false,
+  "parse_error": false,
+  "static_analysis": { "ruff": "ok", "bandit": "ok" },
+  "summary": "The provided code contains critical security vulnerabilities, ...",
+  "score": 25,
+  "severity_counts": { "High": 2, "Medium": 0, "Low": 1 },
+  "issues": [
+    {
+      "severity": "High",
+      "category": "security",
+      "line": 10,
+      "title": "B605: start process with a shell / Command Injection",
+      "explanation": "Passing untrusted input directly from input() into os.system ...",
+      "suggestion": "Use the subprocess module with a list of arguments and shell=False.",
+      "source": "bandit"
+    }
+  ]
+}
+```
+
+The saved report ([docs/sample-report.json](docs/sample-report.json)) also contains the
+raw tool findings, model name, token usage and a SHA-256 of the code.
+
+| Status | Meaning |
+|---|---|
+| 400 | Body is not JSON, or `filename` / `code_content` missing |
+| 413 | Code longer than 50,000 characters |
+| 503 | LLM unavailable after retries (rate limit, timeout, provider 5xx). Try again |
+| 500 | Unexpected error (details only in the function logs) |
+
+## Screenshots
+
+> _Placeholder: web UI with the review of `samples/buggy.py` (`docs/screenshots/ui.png`)._
+
+> _Placeholder: CI run on a pull request (`docs/screenshots/ci.png`)._
+
+## Limitations
+
+- **Free-tier LLM**: Gemini's free tier has rate limits and occasional 503s; reviews
+  take roughly 5–20 seconds. LLM findings can be wrong, so treat them as suggestions.
+- **Static analysis is Python-only**; other languages get an LLM-only review.
+- **One file at a time**: no cross-file context, max 50,000 characters.
+- **No authentication yet**: endpoints are anonymous, which is fine locally. Function-key
+  auth comes with the Azure deployment.
+- **Cache never expires**: a changed prompt needs `?force=true` to refresh old results.
+
+## Future work
+
+- Azure deployment script with function-key auth, and a blob trigger that reviews files
+  uploaded to `incoming-code`.
+- GitHub Action that reviews changed files in a pull request, posts a comment, and fails
+  the check on High issues.
+- Key Vault reference for the API key with a managed identity.
+- Flex Consumption plan (Microsoft's recommended plan for new function apps).
+- More analyzers (ESLint, Semgrep) for other languages; cache expiry; multi-file reviews.
+
+## License
+
+[MIT](LICENSE)
