@@ -11,7 +11,11 @@ from helpers import FakeClient, make_request
 
 
 def timeout_error():
-    import httpx2 as httpx  # the HTTP library the installed openai package uses
+    # The HTTP library under openai: httpx2 in newer releases, httpx in older ones.
+    try:
+        import httpx2 as httpx
+    except ImportError:
+        import httpx
 
     return openai.APITimeoutError(request=httpx.Request("POST", "https://example.invalid"))
 
