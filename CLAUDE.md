@@ -217,7 +217,7 @@ Ai-Code-Reviewer/
 
 - [x] Base version working locally (Gemini + local storage)
 - [x] Phase 1 — Cleanup and tests (branch `phase-1-cleanup-tests`)
-- [ ] Phase 2 — Structured JSON output
+- [x] Phase 2 — Structured JSON output (branch `phase-2-structured-json`)
 - [ ] Phase 3 — Static analysis + LLM
 - [ ] Phase 4 — Caching
 - [ ] Phase 5 — Web UI
@@ -236,3 +236,10 @@ Ai-Code-Reviewer/
   429 and 5xx after the client's own 3 retries.
 - Phase 1: if an old `func start` is still holding port 7071, run
   `func start --port 7072` and `FUNC_URL=http://localhost:7072 bash review.sh ...`.
+- Phase 2: Gemini's OpenAI endpoint accepts `response_format={"type": "json_object"}`
+  (checked live with `gemini-flash-lite-latest`); fence stripping is kept as a fallback.
+  Code is sent with line-number prefixes (`  12| ...`) so the model's `line` values are
+  accurate. Severity/category case is normalised (`"high"` → `"High"`).
+- Phase 2: the API response field `review_summary` was replaced by `summary`, `score`,
+  `severity_counts`, `issues` and `parse_error`. Saved reports have `review` (validated
+  object) and, only on parse failure, `raw_review`.
