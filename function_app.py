@@ -6,19 +6,15 @@ GET  /api/get-report?report_filename=...
 GET  /api/ui                               simple web page (ui.html)
 """
 
-import datetime
 import json
 import logging
-import os
 import re
-import uuid
 from pathlib import Path
 
 import azure.functions as func
 
-import analyzers
-import cache
 import llm
+import pipeline
 import storage
 from schemas import SEVERITIES
 from utils import safe_name
@@ -27,7 +23,7 @@ from utils import safe_name
 # so callers need a key.
 app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 
-MAX_CODE_CHARS = 50_000
+MAX_CODE_CHARS = pipeline.MAX_CODE_CHARS
 REPORT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+\.json$")
 UI_PAGE = Path(__file__).parent / "ui.html"
 
@@ -90,48 +86,11 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
         )
 
     name = safe_name(filename)
-    model = os.environ.get("LLM_MODEL", "")
-    key = cache.cache_key(code_content, model, name)
-
     # ?force=true skips the cache and always asks the LLM again.
     force = req.params.get("force", "").lower() in ("1", "true", "yes")
-    if not force:
-        hit = cache.lookup(key)
-        if hit:
-            report_filename, report = hit
-            return json_response(summarize(report, report_filename, cached=True))
-
-    now = datetime.datetime.now(datetime.timezone.utc)
-    review_id = f"{now.strftime('%Y%m%d_%H%M%S')}-{uuid.uuid4().hex[:8]}"
 
     try:
-        storage.save(storage.CODE_CONTAINER, f"{review_id}/{name}", code_content)
-
-        static_findings, static_status = analyzers.analyze(name, code_content)
-        result = llm.review(name, code_content, static_findings)
-        review = result["review"]
-
-        report = {
-            "review_id": review_id,
-            "filename": name,
-            "review_timestamp": now.isoformat(),
-            "model": model,
-            "code_sha256": key,
-            "parse_error": result["parse_error"],
-            "review": review.model_dump() if review else None,
-            "static_analysis": static_status,
-            "static_findings": static_findings,
-            "metadata": {
-                "code_length": len(code_content),
-                "file_type": name.rsplit(".", 1)[-1] if "." in name else "unknown",
-            },
-            "usage": result["usage"],
-        }
-        if result["parse_error"]:
-            # Keep what the model said so nothing is lost; the client gets a flag.
-            report["raw_review"] = result["raw"]
-        report_filename = f"{review_id}-{name}.json"
-        storage.save(storage.REPORT_CONTAINER, report_filename, json.dumps(report, indent=2))
+        report_filename, report, cached = pipeline.run_review(name, code_content, force)
     except llm.LLMUnavailable as exc:
         logging.warning("LLM unavailable after retries: %s", exc)
         return json_response({"error": "LLM temporarily unavailable, try again"}, 503)
@@ -139,14 +98,7 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
         logging.exception("Code review failed")
         return json_response({"error": "Review failed. Check the function logs."}, 500)
 
-    # Only cache good reviews: after a parse error the next request should retry.
-    if not result["parse_error"]:
-        try:
-            cache.store(key, report_filename)
-        except Exception:
-            logging.warning("Could not write cache entry", exc_info=True)
-
-    return json_response(summarize(report, report_filename, cached=False))
+    return json_response(summarize(report, report_filename, cached))
 
 
 @app.route(route="get-report", methods=["GET"])
