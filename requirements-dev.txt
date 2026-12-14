@@ -1,0 +1,3 @@
+# Test/dev tools only. Not deployed to Azure.
+-r requirements.txt
+pytest>=8.0
