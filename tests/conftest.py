@@ -18,3 +18,15 @@ def isolated_env(monkeypatch, tmp_path):
     monkeypatch.setattr(storage, "LOCAL_ROOT", tmp_path / "data")
     monkeypatch.setenv("LLM_API_KEY", "test-key-not-real")
     monkeypatch.setenv("LLM_MODEL", "test-model")
+
+
+@pytest.fixture(autouse=True)
+def no_real_analyzers(monkeypatch):
+    """Never start ruff/bandit in tests: by default they report nothing.
+
+    Tests that want findings monkeypatch analyzers._run themselves.
+    """
+    import analyzers
+
+    empty = {"ruff": "[]", "bandit": '{"results": []}'}
+    monkeypatch.setattr(analyzers, "_run", lambda module, args, path: empty[module])

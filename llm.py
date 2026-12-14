@@ -13,7 +13,7 @@ import re
 
 from pydantic import ValidationError
 
-from schemas import Review
+from schemas import SEVERITIES, Issue, Review
 
 SYSTEM_PROMPT = """You are an expert code reviewer with deep knowledge of software
 engineering best practices, security, performance and maintainability.
@@ -33,12 +33,18 @@ exactly in this shape:
       "line": <line number as an integer, or null if it applies to the whole file>,
       "title": "short name of the problem",
       "explanation": "why it is a problem",
-      "suggestion": "specific, actionable fix, with a short code example if useful"
+      "suggestion": "specific, actionable fix, with a short code example if useful",
+      "source": "ruff" | "bandit" | "llm"
     }
   ],
   "score": <integer 0-100, overall code quality>
 }
-Order issues from most to least severe. Use an empty list if there are none."""
+Order issues from most to least severe. Use an empty list if there are none.
+
+You may be given findings from static analysis tools (ruff, bandit). Include each
+of them in "issues" with its original "source": confirm it, explain it in plain
+words, give a concrete fix, and adjust the severity if the tool got it wrong.
+Then add anything the tools missed with "source": "llm"."""
 
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
@@ -54,15 +60,20 @@ class LLMUnavailable(Exception):
     """The LLM could not be reached after all retries (timeout, 429, 5xx...)."""
 
 
-def build_messages(filename: str, code: str) -> list:
+def build_messages(filename: str, code: str, static_findings: list | None = None) -> list:
     numbered = "\n".join(f"{i:>4}| {line}" for i, line in enumerate(code.splitlines(), 1))
+    content = (
+        f"Review this file: {filename}\n"
+        f"Line numbers are shown before the | character.\n\n{numbered}"
+    )
+    if static_findings:
+        content += (
+            "\n\nStatic analysis findings (include each one, keep its source):\n"
+            + json.dumps(static_findings, indent=1)
+        )
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {
-            "role": "user",
-            "content": f"Review this file: {filename}\n"
-            f"Line numbers are shown before the | character.\n\n{numbered}",
-        },
+        {"role": "user", "content": content},
     ]
 
 
@@ -119,17 +130,39 @@ def _add_usage(total, usage):
     return {k: total.get(k, 0) + usage.get(k, 0) for k in usage}
 
 
-def review(filename: str, code: str) -> dict:
-    """Review one file.
+def merge_static_findings(review: Review, static_findings: list) -> Review:
+    """Make sure every tool finding is in the review, then sort High -> Low.
+
+    The prompt asks the LLM to keep them, but if it drops one we add the tool's
+    own version back. A finding counts as covered when an issue on the same line
+    has the same source or the same category.
+    """
+    issues = list(review.issues)
+    for finding in static_findings:
+        covered = any(
+            i.line == finding["line"]
+            and (i.source == finding["source"] or i.category == finding["category"])
+            for i in issues
+        )
+        if not covered:
+            issues.append(Issue.model_validate(finding))
+    issues.sort(key=lambda i: SEVERITIES.index(i.severity))  # stable: keeps LLM order
+    return review.model_copy(update={"issues": issues})
+
+
+def review(filename: str, code: str, static_findings: list | None = None) -> dict:
+    """Review one file, using static analysis findings as extra context.
 
     Returns {"review": Review or None, "raw": str, "parse_error": bool, "usage": dict or None}.
     Raises LLMUnavailable if the provider is down, rate limited or too slow.
     """
+    static_findings = static_findings or []
     client = get_client()
-    messages = build_messages(filename, code)
+    messages = build_messages(filename, code, static_findings)
     text, usage = _chat(client, messages)
     try:
-        return {"review": parse_review(text), "raw": text, "parse_error": False, "usage": usage}
+        parsed = merge_static_findings(parse_review(text), static_findings)
+        return {"review": parsed, "raw": text, "parse_error": False, "usage": usage}
     except (ValueError, ValidationError) as exc:
         error = str(exc)[:1000]
 
@@ -145,6 +178,7 @@ def review(filename: str, code: str) -> dict:
     text, more_usage = _chat(client, messages)
     usage = _add_usage(usage, more_usage)
     try:
-        return {"review": parse_review(text), "raw": text, "parse_error": False, "usage": usage}
+        parsed = merge_static_findings(parse_review(text), static_findings)
+        return {"review": parsed, "raw": text, "parse_error": False, "usage": usage}
     except (ValueError, ValidationError):
         return {"review": None, "raw": text, "parse_error": True, "usage": usage}

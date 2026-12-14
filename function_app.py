@@ -14,6 +14,7 @@ import uuid
 
 import azure.functions as func
 
+import analyzers
 import llm
 import storage
 from utils import safe_name
@@ -55,7 +56,8 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
     try:
         storage.save(storage.CODE_CONTAINER, f"{review_id}/{name}", code_content)
 
-        result = llm.review(name, code_content)
+        static_findings, static_status = analyzers.analyze(name, code_content)
+        result = llm.review(name, code_content, static_findings)
         review = result["review"]
 
         report = {
@@ -65,6 +67,8 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
             "model": os.environ.get("LLM_MODEL"),
             "parse_error": result["parse_error"],
             "review": review.model_dump() if review else None,
+            "static_analysis": static_status,
+            "static_findings": static_findings,
             "metadata": {
                 "code_length": len(code_content),
                 "file_type": name.rsplit(".", 1)[-1] if "." in name else "unknown",
@@ -88,6 +92,7 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
         "filename": name,
         "report_filename": report_filename,
         "parse_error": result["parse_error"],
+        "static_analysis": static_status,
     }
     if review:
         response.update(
@@ -102,7 +107,8 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
             summary=raw[:500] + ("..." if len(raw) > 500 else ""),
             score=None,
             severity_counts=None,
-            issues=[],
+            # The LLM reply was unusable, but the tool findings are still real.
+            issues=static_findings,
         )
     return json_response(response)
 
