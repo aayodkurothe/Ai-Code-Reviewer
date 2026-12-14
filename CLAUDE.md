@@ -218,7 +218,7 @@ Ai-Code-Reviewer/
 - [x] Base version working locally (Gemini + local storage)
 - [x] Phase 1 — Cleanup and tests (branch `phase-1-cleanup-tests`)
 - [x] Phase 2 — Structured JSON output (branch `phase-2-structured-json`)
-- [ ] Phase 3 — Static analysis + LLM
+- [x] Phase 3 — Static analysis + LLM (branch `phase-3-static-analysis`)
 - [ ] Phase 4 — Caching
 - [ ] Phase 5 — Web UI
 - [ ] Phase 6 — Azure deployment
@@ -243,3 +243,13 @@ Ai-Code-Reviewer/
 - Phase 2: the API response field `review_summary` was replaced by `summary`, `score`,
   `severity_counts`, `issues` and `parse_error`. Saved reports have `review` (validated
   object) and, only on parse failure, `raw_review`.
+- Phase 3: ruff and bandit are in `requirements.txt` (they must run on Azure too) and
+  are run as `python -m ruff` / `python -m bandit` so no PATH setup is needed. Ruff uses
+  rules `E4,E7,E9,F,B` with `--isolated` (no line-length noise).
+- Phase 3: the local Functions host sets `PYTHONPATH` with `:` separators on Windows,
+  which made bandit crash. `analyzers._child_env()` rebuilds `PYTHONPATH` from the
+  worker's `sys.path` with `os.pathsep`, which also keeps Azure's `.python_packages`.
+- Phase 3: tool findings are never lost: if the LLM drops one, `llm.merge_static_findings`
+  adds the tool's version back (covered = same line and same source or category). On
+  `parse_error` the response still returns the tool findings. `.gitignore` `data/` was
+  anchored to `/data/` so `tests/data/` fixtures are tracked.

@@ -76,3 +76,9 @@ def test_tool_error_does_not_break_review(monkeypatch):
     issues, status = analyzers.analyze("a.py", "x = 1")
     assert issues == []
     assert status == {"ruff": "skipped: tool error", "bandit": "skipped: tool error"}
+
+
+def test_child_pythonpath_uses_os_separator(monkeypatch, tmp_path):
+    monkeypatch.setenv("PYTHONPATH", "C:\\a\\b:C:\\c\\d")  # what the local host sets
+    monkeypatch.setattr(analyzers.sys, "path", [str(tmp_path), "", str(tmp_path / "missing")])
+    assert analyzers._child_env()["PYTHONPATH"] == str(tmp_path)

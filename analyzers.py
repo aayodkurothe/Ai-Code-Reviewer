@@ -83,6 +83,19 @@ def normalise_bandit(report: dict) -> list:
     return issues
 
 
+def _child_env() -> dict:
+    """Environment for the tool process.
+
+    The Functions host sets PYTHONPATH with ':' separators even on Windows, which
+    breaks bandit locally. On Azure, PYTHONPATH is how the child finds the
+    packages. So rebuild it from this worker's own sys.path with the right
+    separator: that works in both places.
+    """
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p and os.path.isdir(p))
+    return env
+
+
 def _run(module: str, args: list, path: str) -> str:
     """Run `python -m <module> ...` on path and return stdout.
 
@@ -95,9 +108,11 @@ def _run(module: str, args: list, path: str) -> str:
         capture_output=True,
         text=True,
         timeout=TOOL_TIMEOUT_SECONDS,
+        env=_child_env(),
     )
     if not proc.stdout.strip():
-        raise RuntimeError(f"{module} produced no output (exit {proc.returncode})")
+        error = proc.stderr.strip()[-300:]
+        raise RuntimeError(f"{module} produced no output (exit {proc.returncode}): {error}")
     return proc.stdout
 
 
