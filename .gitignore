@@ -223,6 +223,6 @@ __marimo__/
 .streamlit/secrets.toml
 
 local.settings.json
-data/
+/data/
 .venv/
 

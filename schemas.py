@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, field_validator
 
 Severity = Literal["High", "Medium", "Low"]
 Category = Literal["bug", "security", "performance", "style", "maintainability", "design"]
+Source = Literal["ruff", "bandit", "llm"]  # who found the issue
 
 SEVERITIES = ("High", "Medium", "Low")
 
@@ -21,6 +22,7 @@ class Issue(BaseModel):
     title: str
     explanation: str
     suggestion: str
+    source: Source = "llm"
 
     # LLMs are not always consistent with case ("high", "Security"); accept that.
     @field_validator("severity", mode="before")
@@ -28,9 +30,9 @@ class Issue(BaseModel):
     def _severity_case(cls, value):
         return value.strip().capitalize() if isinstance(value, str) else value
 
-    @field_validator("category", mode="before")
+    @field_validator("category", "source", mode="before")
     @classmethod
-    def _category_case(cls, value):
+    def _lower_case(cls, value):
         return value.strip().lower() if isinstance(value, str) else value
 
 
