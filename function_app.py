@@ -55,20 +55,25 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
     try:
         storage.save(storage.CODE_CONTAINER, f"{review_id}/{name}", code_content)
 
-        review_text, usage = llm.review(name, code_content)
+        result = llm.review(name, code_content)
+        review = result["review"]
 
         report = {
             "review_id": review_id,
             "filename": name,
             "review_timestamp": now.isoformat(),
             "model": os.environ.get("LLM_MODEL"),
-            "review_content": review_text,
+            "parse_error": result["parse_error"],
+            "review": review.model_dump() if review else None,
             "metadata": {
                 "code_length": len(code_content),
                 "file_type": name.rsplit(".", 1)[-1] if "." in name else "unknown",
             },
-            "usage": usage,
+            "usage": result["usage"],
         }
+        if result["parse_error"]:
+            # Keep what the model said so nothing is lost; the client gets a flag.
+            report["raw_review"] = result["raw"]
         report_filename = f"{review_id}-{name}.json"
         storage.save(storage.REPORT_CONTAINER, report_filename, json.dumps(report, indent=2))
     except llm.LLMUnavailable as exc:
@@ -78,15 +83,28 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
         logging.exception("Code review failed")
         return json_response({"error": "Review failed. Check the function logs."}, 500)
 
-    summary = review_text[:500] + ("..." if len(review_text) > 500 else "")
-    return json_response(
-        {
-            "status": "success",
-            "filename": name,
-            "report_filename": report_filename,
-            "review_summary": summary,
-        }
-    )
+    response = {
+        "status": "success",
+        "filename": name,
+        "report_filename": report_filename,
+        "parse_error": result["parse_error"],
+    }
+    if review:
+        response.update(
+            summary=review.summary,
+            score=review.score,
+            severity_counts=review.severity_counts(),
+            issues=[issue.model_dump() for issue in review.issues],
+        )
+    else:
+        raw = result["raw"]
+        response.update(
+            summary=raw[:500] + ("..." if len(raw) > 500 else ""),
+            score=None,
+            severity_counts=None,
+            issues=[],
+        )
+    return json_response(response)
 
 
 @app.route(route="get-report", methods=["GET"])

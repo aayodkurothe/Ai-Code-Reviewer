@@ -1,36 +1,13 @@
 """LLM failures must become a clear 503, never a generic 500. No network used."""
 
 import json
-from types import SimpleNamespace
 
-import azure.functions as func
 import openai
 import pytest
 
 import function_app
 import llm
-
-
-class FakeClient:
-    """Stands in for openai.OpenAI: .chat.completions.create() raises or returns."""
-
-    def __init__(self, result):
-        self.result = result
-        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
-
-    def create(self, **kwargs):
-        if isinstance(self.result, Exception):
-            raise self.result
-        return self.result
-
-
-def make_request(body: dict) -> func.HttpRequest:
-    return func.HttpRequest(
-        method="POST",
-        url="/api/review-code",
-        body=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
-    )
+from helpers import FakeClient, make_request
 
 
 def timeout_error():
@@ -56,13 +33,6 @@ def test_endpoint_returns_503_when_llm_down(monkeypatch):
     resp = function_app.review_code(make_request({"filename": "x.py", "code_content": "x=1"}))
     assert resp.status_code == 503
     assert json.loads(resp.get_body())["error"] == "LLM temporarily unavailable, try again"
-
-
-def test_endpoint_success_with_mocked_llm(monkeypatch):
-    monkeypatch.setattr(llm, "review", lambda name, code: ("Looks fine.", None))
-    resp = function_app.review_code(make_request({"filename": "x.py", "code_content": "x=1"}))
-    assert resp.status_code == 200
-    assert json.loads(resp.get_body())["status"] == "success"
 
 
 def test_endpoint_rejects_missing_fields():
