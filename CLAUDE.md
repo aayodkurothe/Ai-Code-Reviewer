@@ -1,0 +1,231 @@
+# AI Code Reviewer — Project Plan & Instructions for Claude
+
+This file is the source of truth for this project. Read it fully before doing anything.
+Work through the phases **in order**, one at a time. After each phase: run the tests,
+update the "Progress" section at the bottom, and make one git commit.
+
+---
+
+## 1. What this project is
+
+A **serverless AI code review assistant**. A user sends a source file; an Azure Function
+runs static analysis plus an LLM review, saves the code and a structured report to storage,
+and returns the findings. It is a portfolio project for a student, so it must be:
+
+- **Free to run** (free tiers only — no paid APIs, no Azure OpenAI).
+- **Cloud-based** (deployed on Azure Functions + Azure Blob Storage).
+- **Easy to understand** (clear code, comments where non-obvious, good README).
+
+### How it works (request flow)
+
+```
+Client (curl / web UI / GitHub Action)
+        │  POST /api/review-code  {filename, code_content}
+        ▼
+Azure Function (Python v2 model)  ── function_app.py
+        │ 1. validate input, sanitise filename
+        │ 2. cache check (SHA-256 of code) ─────────────► storage.py
+        │ 3. static analysis (ruff + bandit, Python only) ─► analyzers.py
+        │ 4. LLM review with static findings as context ──► llm.py ──► Gemini API
+        │ 5. validate LLM JSON against schema ─────────────► schemas.py
+        │ 6. save code + report ───────────────────────────► storage.py
+        ▼                                                    (local folder or Azure Blob)
+JSON response: summary + list of issues (severity, line, category, suggestion)
+
+GET /api/get-report?report_filename=...   → full saved report
+```
+
+---
+
+## 2. Current state (already done — do not redo)
+
+- `function_app.py` — two HTTP endpoints: `POST /api/review-code`, `GET /api/get-report`.
+  Auth level is ANONYMOUS for local use.
+- `llm.py` — calls any OpenAI-compatible API via the `openai` library. Settings:
+  `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`. Currently returns free text, not JSON.
+- `storage.py` — saves/loads to Azure Blob if `AZURE_STORAGE_CONNECTION_STRING` is set,
+  otherwise to a local folder (`LOCAL_DATA_DIR`, default `~/ai-reviewer-data`).
+- `test_local.py` — 4 offline tests (no network, no key needed).
+- `review.sh` — sends a file to the local function with curl.
+- `samples/buggy.py` — sample file with planted bugs.
+- Local run works end to end with `func start` + `bash review.sh samples/buggy.py`.
+
+---
+
+## 3. Environment & hard constraints
+
+- **OS:** Windows, using **Git Bash**. Use bash syntax. Python venv is at `.venv`
+  (activate with `source .venv/Scripts/activate`). Use `python`, not `python3`.
+- **Python:** 3.13 locally. Azure Functions deploy target: 3.11 or 3.12 (check what
+  Azure Functions supports at deploy time and set it in the deploy script).
+- **LLM:** Google Gemini free tier, OpenAI-compatible endpoint
+  `https://generativelanguage.googleapis.com/v1beta/openai/`.
+  Working model: `gemini-flash-lite-latest`. `gemini-flash-latest` often returns 503.
+  Free tier has rate limits and occasional 503s — code must handle these gracefully.
+- **Data folder must stay OUTSIDE the project folder.** The Functions host restarts when
+  files in the project folder change, which kills in-flight requests. Never write runtime
+  data, caches or logs inside the repo.
+- `AzureWebJobsStorage` is empty locally; the "Unable to create client for
+  AzureWebJobsStorage" warning is expected and harmless for HTTP functions. The Blob
+  trigger (Phase 7) needs Azurite locally (`UseDevelopmentStorage=true`).
+
+## 4. Rules for Claude
+
+1. **Never commit secrets.** `local.settings.json`, `.env`, any key or connection string
+   must stay git-ignored. Before every commit, run `git status` and confirm.
+2. **Never print or log the API key.**
+3. **Ask the user before** anything that creates cloud resources, costs money, needs
+   their login (`az login`, GitHub secrets), or deletes files/resources.
+4. Keep every phase working locally before moving on. Run `python -m pytest` after each
+   phase; all tests must pass. Tests must not call the real Gemini API — mock it.
+5. Small, readable code. Prefer the standard library. Only add a dependency when the
+   phase needs it, and add it to `requirements.txt`.
+6. One commit per phase with a clear message, e.g. `Phase 2: structured JSON output`.
+7. If something in this plan turns out to be wrong (API changed, model renamed), fix it
+   sensibly, note what changed in the Progress section, and continue.
+
+---
+
+## 5. Phases
+
+### Phase 1 — Cleanup and proper tests
+- Move tests to `tests/` and convert to **pytest** (`pytest` in a new
+  `requirements-dev.txt`). Keep them offline.
+- Add a test for `safe_name` by importing it (move `safe_name` into a small `utils.py`
+  so it can be tested without `azure.functions`).
+- Set OpenAI client `timeout=60` and `max_retries=3` in `llm.py`; on final failure
+  return a clear error (HTTP 503 with `"LLM temporarily unavailable, try again"`),
+  not a generic 500.
+- Commit `host.json` if not already committed.
+- **Done when:** `python -m pytest` passes; local review still works.
+
+### Phase 2 — Structured JSON output
+- Create `schemas.py` with Pydantic models:
+  - `Issue`: `severity` (High/Medium/Low), `category` (bug, security, performance,
+    style, maintainability, design), `line` (int or null), `title`, `explanation`,
+    `suggestion`.
+  - `Review`: `summary` (str), `strengths` (list[str]), `issues` (list[Issue]),
+    `score` (int 0–100).
+- Change the prompt to require JSON matching the schema; use `response_format` JSON
+  mode if Gemini's OpenAI endpoint supports it, otherwise instruct strongly and strip
+  ``` fences before parsing.
+- Validate with Pydantic. On invalid JSON: retry once with the error message; if it
+  still fails, store the raw text and return `"parse_error": true`.
+- Response returns `summary`, `score`, counts per severity, and the issues list.
+- Tests: valid JSON parses; fenced JSON parses; invalid JSON triggers fallback.
+- **Done when:** reviewing `samples/buggy.py` returns a structured issues list.
+
+### Phase 3 — Hybrid review: static analysis + LLM
+- Create `analyzers.py` that runs **ruff** and **bandit** on Python files (write the
+  code to a temp file outside the repo, run via `subprocess` with JSON output,
+  timeout 30 s, delete the temp file).
+- Normalise findings to the `Issue` shape with `source: "ruff" | "bandit"`.
+- Pass the static findings to the LLM as context: ask it to confirm, explain, rank,
+  and add anything the tools missed. Mark each final issue with `source`
+  (`ruff`, `bandit`, `llm`).
+- Skip analyzers gracefully for non-Python files or if a tool is missing.
+- Tests: analyzer output normalisation (use saved sample JSON, no subprocess in tests).
+- **Done when:** the report for `buggy.py` includes the bandit findings for the
+  hardcoded password and `os.system`.
+
+### Phase 4 — Caching
+- Compute SHA-256 of `code_content` (+ model name). Store an index
+  `cache/<hash>.json` pointing to the report.
+- If found, return the cached report with `"cached": true` and skip the LLM call.
+- Add `?force=true` query param to bypass the cache.
+- Tests: second identical request does not call the LLM (mock).
+
+### Phase 5 — Simple web UI
+- Add `GET /api/ui` that serves a single self-contained HTML page (inline CSS/JS):
+  textarea + filename field + "Review" button, calls `/api/review-code`, shows score,
+  summary, and issues grouped by severity with colour badges.
+- No frameworks, no build step.
+- **Done when:** opening `http://localhost:7071/api/ui` works in a browser.
+
+### Phase 6 — Deploy to Azure (ASK THE USER FIRST)
+- Create `scripts/deploy-azure.sh` that creates **only**: resource group, storage
+  account (+ containers `code-files`, `review-reports`), Linux Consumption Function App.
+  **No Azure OpenAI.** Saves names to git-ignored `.azure-names.env`.
+- Sets app settings: `LLM_API_KEY` (read from `local.settings.json`, never echoed),
+  `LLM_BASE_URL`, `LLM_MODEL`, `AZURE_STORAGE_CONNECTION_STRING`.
+- Switch HTTP auth level to `FUNCTION` when deployed (make it configurable via an
+  `AUTH_LEVEL` setting or keep ANONYMOUS only for `/api/ui` and document it).
+- Publish with `func azure functionapp publish`. Test the live URL with the function key.
+- Add `scripts/cleanup-azure.sh` (`az group delete`) and document budget alerts.
+- The user must run `az login` themselves; pause and ask them.
+- **Done when:** the live endpoint reviews `samples/buggy.py` and the report appears
+  in Blob Storage.
+
+### Phase 7 — Blob trigger (event-driven review)
+- Add a function triggered when a file is uploaded to `incoming-code`; it reviews the
+  file and writes the report to `review-reports`.
+- Local testing needs Azurite: document `npm i -g azurite` or the VS Code Azurite
+  extension and `AzureWebJobsStorage=UseDevelopmentStorage=true`.
+- **Done when:** uploading a file to `incoming-code` produces a report.
+
+### Phase 8 — GitHub Actions
+- `.github/workflows/ci.yml`: on push/PR, set up Python, install deps, run pytest.
+- `.github/workflows/pr-review.yml`: on pull request, find changed code files
+  (`.py`, `.js`, `.ts`, `.java`, `.go`), send each to the deployed function
+  (URL and key from repo secrets `REVIEWER_URL`, `REVIEWER_KEY`), and post one PR
+  comment with a markdown table of issues. Fail the check if any **High** issue.
+- Tell the user exactly which secrets to add in GitHub settings (they add them).
+- **Done when:** a test PR gets an automatic review comment.
+
+### Phase 9 — Infrastructure as Code
+- `infra/main.bicep` describing the same resources as Phase 6, with parameters.
+- Document `az deployment group create` usage in README. Keep the bash script too.
+
+### Phase 10 — Polish for portfolio
+- README: problem, features, architecture diagram (Mermaid), tech stack, setup
+  (local free version + Azure), API examples, screenshots placeholders, limitations,
+  future work.
+- `docs/` with a sample report JSON.
+- Optional (only if free): Key Vault reference for `LLM_API_KEY` with Managed Identity.
+
+---
+
+## 6. Final target folder structure
+
+```
+Ai-Code-Reviewer/
+├── CLAUDE.md
+├── README.md
+├── function_app.py        # HTTP + blob-trigger endpoints only (thin)
+├── llm.py                 # LLM client + prompts
+├── schemas.py             # Pydantic models
+├── analyzers.py           # ruff + bandit runners
+├── storage.py             # local folder / Azure Blob
+├── cache.py               # SHA-256 cache
+├── utils.py               # safe_name etc.
+├── ui.html                # served by /api/ui
+├── host.json
+├── requirements.txt
+├── requirements-dev.txt
+├── local.settings.sample.json
+├── samples/
+├── tests/
+├── scripts/  (deploy-azure.sh, cleanup-azure.sh, review.sh)
+├── infra/    (main.bicep)
+├── docs/
+└── .github/workflows/ (ci.yml, pr-review.yml)
+```
+
+---
+
+## 7. Progress (Claude: update this after every phase)
+
+- [x] Base version working locally (Gemini + local storage)
+- [ ] Phase 1 — Cleanup and tests
+- [ ] Phase 2 — Structured JSON output
+- [ ] Phase 3 — Static analysis + LLM
+- [ ] Phase 4 — Caching
+- [ ] Phase 5 — Web UI
+- [ ] Phase 6 — Azure deployment
+- [ ] Phase 7 — Blob trigger
+- [ ] Phase 8 — GitHub Actions
+- [ ] Phase 9 — Bicep IaC
+- [ ] Phase 10 — Portfolio polish
+
+### Notes / changes from plan
+- (none yet)
