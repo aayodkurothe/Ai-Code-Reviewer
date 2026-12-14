@@ -4,10 +4,13 @@ AI Code Review Assistant - Azure Functions (Python v2 model), free-tier version.
 POST /api/review-code[?force=true]   {"filename": "x.py", "code_content": "..."}
 GET  /api/get-report?report_filename=...
 GET  /api/ui                               simple web page (ui.html)
+Blob trigger: a file uploaded to the incoming-code container is reviewed and
+its report is written to review-reports (event-driven, no HTTP call needed).
 """
 
 import json
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -23,9 +26,14 @@ from utils import safe_name
 # so callers need a key.
 app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 
+# The Azure SDK logs every HTTP response at INFO (including expected 404s from
+# cache misses); keep the function logs readable.
+logging.getLogger("azure.core.pipeline.policies.http_logging_policy").setLevel(logging.WARNING)
+
 MAX_CODE_CHARS = pipeline.MAX_CODE_CHARS
 REPORT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+\.json$")
 UI_PAGE = Path(__file__).parent / "ui.html"
+INCOMING_CONTAINER = "incoming-code"
 
 
 def json_response(body: dict, status: int = 200) -> func.HttpResponse:
@@ -125,3 +133,59 @@ def ui(req: func.HttpRequest) -> func.HttpResponse:
         charset="utf-8",
         headers={"Cache-Control": "no-cache"},
     )
+
+
+def review_uploaded_blob(blob: func.InputStream) -> None:
+    """Event-driven review: upload a file to incoming-code, get a report in review-reports.
+
+    Files that are not UTF-8 text, empty or too large are skipped with a log line.
+    LLMUnavailable is NOT caught: the Functions runtime then retries the blob
+    (5 attempts by default) before moving it to the poison queue.
+    """
+    blob_path = blob.name or ""  # e.g. "incoming-code/project/app.py"
+    name = safe_name(blob_path)
+    try:
+        code = blob.read().decode("utf-8-sig")  # -sig drops a Windows BOM if present
+    except UnicodeDecodeError:
+        logging.warning("Skipping %s: not UTF-8 text", blob_path)
+        return
+    if not code.strip():
+        logging.warning("Skipping %s: empty file", blob_path)
+        return
+    if len(code) > MAX_CODE_CHARS:
+        logging.warning("Skipping %s: longer than %d characters", blob_path, MAX_CODE_CHARS)
+        return
+
+    report_filename, _, cached = pipeline.run_review(
+        name, code, extra={"trigger": "blob", "source_blob": blob_path}
+    )
+    logging.info(
+        "Reviewed %s -> %s/%s%s",
+        blob_path,
+        storage.REPORT_CONTAINER,
+        report_filename,
+        " (cached: identical code was reviewed before)" if cached else "",
+    )
+
+
+def blob_trigger_enabled() -> bool:
+    """The blob trigger needs a storage account (Azurite locally, or Azure).
+
+    With AzureWebJobsStorage empty the Functions host refuses to start if any
+    non-HTTP trigger exists, so in that case we register only the HTTP endpoints.
+    Identity-based settings (AzureWebJobsStorage__accountName etc.) also count.
+    Case-insensitive because Windows upper-cases environment variable names.
+    """
+    return any(
+        value
+        for key, value in os.environ.items()
+        if key.lower().startswith("azurewebjobsstorage")
+    )
+
+
+if blob_trigger_enabled():
+    app.blob_trigger(
+        arg_name="blob",
+        path=INCOMING_CONTAINER + "/{name}",
+        connection="AzureWebJobsStorage",
+    )(review_uploaded_blob)
