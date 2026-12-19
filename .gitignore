@@ -226,3 +226,6 @@ local.settings.json
 /data/
 .venv/
 
+
+# Azure resource names written by scripts/deploy-azure.sh (no secrets, but local only)
+.azure-names.env*
