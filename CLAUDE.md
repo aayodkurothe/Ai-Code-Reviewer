@@ -221,13 +221,13 @@ Ai-Code-Reviewer/
 - [x] Phase 3 — Static analysis + LLM (branch `phase-3-static-analysis`)
 - [x] Phase 4 — Caching (branch `phase-4-caching`)
 - [x] Phase 5 — Web UI (branch `phase-5-web-ui`)
-- [~] Phase 6 — Azure deployment: code ready on branch `phase-6-azure-deploy` (auth level,
-  deploy/cleanup scripts); **running it is pending Azure access**
-- [x] Phase 7 — Blob trigger, done locally with Azurite (branch `phase-7-blob-trigger`);
-  checking it on real Azure Storage is **pending Azure access**
+- [x] Phase 6 — Azure deployment: deployed 2026-12-20 (branch `phase-6-azure-deploy`);
+  live review of `samples/buggy.py` works and the report is in Blob Storage
+- [x] Phase 7 — Blob trigger: done locally with Azurite (branch `phase-7-blob-trigger`)
+  and verified on real Azure Storage (2026-12-20)
 - [~] Phase 8 — GitHub Actions: CI workflow done (branch `phase-8-ci`); PR review bot
   written and tested offline (branch `phase-6-azure-deploy`); **live test pending** the
-  Phase 6 deploy and the `REVIEWER_URL`/`REVIEWER_KEY` secrets
+  `REVIEWER_URL`/`REVIEWER_KEY` GitHub secrets and a test PR
 - [x] Phase 9 — Bicep IaC (branch `phase-9-bicep`): written and compiled in CI, **not deployed**
 - [x] Phase 10 — Portfolio polish (branch `phase-10-polish`)
 
@@ -317,10 +317,21 @@ Ai-Code-Reviewer/
   the API, reviews up to 15 code files (retries 429/5xx), edits one marker comment,
   exits 1 on any High; skips with a notice when the secrets are missing (so it passes
   until deploy). `az functionapp keys list` gives the key for `REVIEWER_KEY`.
-- Still to do when Azure access is available: run `scripts/deploy-azure.sh` (check that
-  Linux Consumption + Python 3.12 can still be created in the region; otherwise Flex
-  Consumption), add the two GitHub secrets, open a test PR, check the blob trigger on
-  Azure Storage. Older list: Phase 6 (deploy script, `FUNCTION` auth
-  except `/api/ui`, publish, cleanup script), a live check of the blob trigger on Azure
-  Storage, Phase 8 part 2 (`pr-review.yml` + `REVIEWER_URL`/`REVIEWER_KEY` secrets), then
-  update the README "Deploy to Azure" status and Future work.
+- Phase 6 deployed (2026-12-20, subscription "Azure for Students"): the app is
+  `aireview-func-c75b79` in resource group `rg-ai-reviewer-jp`, `japaneast`, Linux
+  Consumption, Python 3.12 (remote build). Things that differed from the plan:
+  (1) a new subscription has `Microsoft.Storage` and `Microsoft.Web` unregistered
+  (`SubscriptionNotFound`); fixed once with `az provider register`.
+  (2) Azure for Students has a region policy allowing only eastasia, austriaeast,
+  koreacentral, japaneast and indiasouthcentral, so the default `centralindia` fails
+  with `RequestDisallowedByAzure`; the script's default is still `centralindia`, so use
+  `LOCATION=japaneast` on a fresh run. An empty `rg-ai-reviewer` (centralindia) was left
+  from the failed first try: delete it with `az group delete -n rg-ai-reviewer`.
+  (3) `az` is not on Git Bash's PATH: `export PATH="$PATH:/c/Program Files/Microsoft SDKs/Azure/CLI2/wbin"`.
+  Linux Consumption works but Azure says it ends 2028-09-30; Flex Consumption is the
+  recommended plan for new apps (future work).
+- Phase 7 on Azure: uploading `blob-proof.py` to `incoming-code` produced a report in
+  `review-reports` within ~10 minutes (Consumption polls slowly). Re-uploading code that
+  was already reviewed reuses the cached report, so no new file appears.
+- Still to do: add GitHub secrets `REVIEWER_URL` (`https://aireview-func-c75b79.azurewebsites.net`)
+  and `REVIEWER_KEY`, open a test PR to check the bot, update the README deploy section.

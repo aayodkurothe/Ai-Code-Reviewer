@@ -201,8 +201,12 @@ python -m ruff check .
 
 ## Deploy to Azure
 
-> **Status:** the deploy script, Bicep template and function-key auth are ready and
-> tested offline, but **not run against Azure yet** (Azure access pending).
+> **Status:** `scripts/deploy-azure.sh` has been run on a real subscription (Azure for
+> Students): the live endpoint reviews files, reports land in Blob Storage and the blob
+> trigger works. The Bicep template is compiled in CI but not deployed.
+> Azure for Students only allows some regions: use `LOCATION=japaneast bash scripts/deploy-azure.sh`.
+> On a new subscription, register the providers once:
+> `az provider register -n Microsoft.Storage; az provider register -n Microsoft.Web`.
 
 Everything fits in free tiers: a storage account (`code-files`, `review-reports`,
 `review-cache`, `incoming-code` containers) and a Linux Consumption Function App.
@@ -325,8 +329,8 @@ raw tool findings, model name, token usage and a SHA-256 of the code.
 
 ## Future work
 
-- Run the deployment, check the blob trigger against the real storage account, and turn
-  on the PR bot (scripts ready, Azure access pending).
+- Turn on the PR bot (add the `REVIEWER_URL` / `REVIEWER_KEY` secrets and open a test PR).
+- Move from Linux Consumption (retiring 2028) to Flex Consumption.
 - Event Grid-based blob trigger for faster pickup.
 - Inline PR review comments on the changed lines instead of one summary comment.
 - Key Vault reference for the API key with a managed identity.
