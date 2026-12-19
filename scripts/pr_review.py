@@ -53,7 +53,7 @@ def github(method: str, path: str, token: str, body: dict | None = None):
             "User-Agent": "ai-code-reviewer-action",
         },
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with urllib.request.urlopen(request, timeout=30) as response:  # nosec B310 (URL from the runner's GITHUB_API_URL)
         return json.loads(response.read() or b"null")
 
 
@@ -94,6 +94,8 @@ def review_file(base_url: str, key: str, path: str, code: str, sleep=time.sleep)
 
     Returns the reviewer's JSON response, or raises RuntimeError with a short reason.
     """
+    if not base_url.lower().startswith(("https://", "http://")):
+        raise RuntimeError("REVIEWER_URL must start with https:// (or http://)")
     request = urllib.request.Request(
         base_url.rstrip("/") + "/api/review-code",
         method="POST",
@@ -105,7 +107,7 @@ def review_file(base_url: str, key: str, path: str, code: str, sleep=time.sleep)
         if attempt:
             sleep(RETRY_DELAYS[attempt - 1])
         try:
-            with urllib.request.urlopen(request, timeout=REVIEW_TIMEOUT) as response:
+            with urllib.request.urlopen(request, timeout=REVIEW_TIMEOUT) as response:  # nosec B310 (scheme checked above)
                 return json.loads(response.read())
         except urllib.error.HTTPError as exc:
             reason = f"HTTP {exc.code}"
@@ -250,9 +252,10 @@ def main() -> int:
     if not paths:
         return 0  # docs-only PR: no comment needed
     results, skipped = [], []
-    for path in paths[MAX_FILES:]:
-        skipped.append((path, f"over the limit of {MAX_FILES} files per run"))
-    for path in paths[:MAX_FILES]:
+    for index, path in enumerate(paths):
+        if index >= MAX_FILES:
+            skipped.append((path, f"over the limit of {MAX_FILES} files per run"))
+            continue
         code, reason = read_code(path)
         if code is None:
             skipped.append((path, reason))

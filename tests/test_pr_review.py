@@ -202,3 +202,8 @@ def test_main_end_to_end(monkeypatch, tmp_path):
     assert pr_review.main() == 1  # High issue -> failing check
     assert reviewed == ["bad.py"]
     assert "- `blank.js`: empty file" in posted[0]
+
+
+def test_review_file_rejects_non_http_url():
+    with pytest.raises(RuntimeError, match="https://"):
+        pr_review.review_file("file:///etc/passwd", "k", "a.py", "x = 1")

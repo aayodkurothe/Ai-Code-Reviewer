@@ -82,3 +82,22 @@ def test_child_pythonpath_uses_os_separator(monkeypatch, tmp_path):
     monkeypatch.setenv("PYTHONPATH", "C:\\a\\b:C:\\c\\d")  # what the local host sets
     monkeypatch.setattr(analyzers.sys, "path", [str(tmp_path), "", str(tmp_path / "missing")])
     assert analyzers._child_env()["PYTHONPATH"] == str(tmp_path)
+
+
+def test_assert_warning_dropped_only_for_test_files(monkeypatch):
+    bandit_out = json.dumps({"results": [{
+        "test_id": "B101", "test_name": "assert_used", "issue_text": "assert used",
+        "issue_severity": "LOW", "issue_confidence": "HIGH", "line_number": 3,
+    }, {
+        "test_id": "B605", "test_name": "start_process_with_a_shell", "issue_text": "shell",
+        "issue_severity": "HIGH", "issue_confidence": "HIGH", "line_number": 5,
+    }]})
+    monkeypatch.setattr(
+        analyzers, "_run", lambda module, args, path: bandit_out if module == "bandit" else "[]"
+    )
+    app_issues, _ = analyzers.analyze("app.py", "x = 1")
+    test_issues, _ = analyzers.analyze("tests/test_app.py", "x = 1")
+    assert [i["title"][:4] for i in app_issues] == ["B101", "B605"]
+    assert [i["title"][:4] for i in test_issues] == ["B605"]  # real findings are kept
+    assert analyzers.is_test_file("tests_test_auth.py")  # a path flattened by safe_name
+    assert not analyzers.is_test_file("latest_report.py")

@@ -13,6 +13,7 @@ import importlib.util
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -116,6 +117,14 @@ def _run(module: str, args: list, path: str) -> str:
     return proc.stdout
 
 
+# pytest tests use `assert` on purpose, so bandit's B101 is noise there.
+TEST_FILE = re.compile(r"(^|[\\/_])tests?[\\/_]|(^|[\\/_])test_|_test\.py$|conftest\.py$", re.I)
+
+
+def is_test_file(filename: str) -> bool:
+    return bool(TEST_FILE.search(filename))
+
+
 TOOLS = {
     "ruff": (
         ["check", "--isolated", "--no-cache", "--select", RUFF_RULES, "--output-format", "json"],
@@ -140,7 +149,10 @@ def analyze(filename: str, code: str) -> tuple:
                 status[tool] = "skipped: not installed"
                 continue
             try:
-                issues += normalise(_run(tool, args, path))
+                found = normalise(_run(tool, args, path))
+                if tool == "bandit" and is_test_file(filename):
+                    found = [i for i in found if not i["title"].startswith("B101")]
+                issues += found
                 status[tool] = "ok"
             except subprocess.TimeoutExpired:
                 status[tool] = f"skipped: timed out after {TOOL_TIMEOUT_SECONDS}s"
