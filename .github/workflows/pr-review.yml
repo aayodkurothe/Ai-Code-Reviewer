@@ -1,0 +1,46 @@
+name: PR review
+
+# Sends the code files changed in a pull request to the deployed reviewer and posts
+# one comment with a table of issues (updated on every push). Fails if any issue is High.
+#
+# Needs two repository secrets (Settings → Secrets and variables → Actions):
+#   REVIEWER_URL  https://<function-app>.azurewebsites.net
+#   REVIEWER_KEY  the function key (az functionapp keys list ... --query functionKeys.default)
+# Without them (not deployed yet, or a PR from a fork) the job passes with a notice.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write # post / update the review comment
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: AI code review
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # The PR head (not the merge commit), so line numbers match the links in the comment.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # Standard library only: nothing to install.
+      - name: Review changed files
+        env:
+          REVIEWER_URL: ${{ secrets.REVIEWER_URL }}
+          REVIEWER_KEY: ${{ secrets.REVIEWER_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python scripts/pr_review.py
