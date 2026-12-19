@@ -8,13 +8,13 @@ version of `scripts/deploy-azure.sh` (Phase 6); both create the same things:
 | Storage account | `Standard_LRS`, HTTPS + TLS 1.2 only, no public blob access |
 | Blob containers | `code-files`, `review-reports`, `review-cache`, `incoming-code` |
 | App Service plan | Linux **Consumption** (`Y1` / Dynamic): pay per execution, monthly free grant |
-| Function App | Python 3.12, Functions v4, LLM + storage app settings |
+| Function App | Python 3.12, Functions v4, LLM + storage app settings, `AUTH_LEVEL=function` |
 
 No Azure OpenAI: the LLM is the Gemini free tier through its OpenAI-compatible API.
 
 > **Status:** written and compiled in CI, **not deployed yet** (Azure access pending).
-> Until Phase 6 switches the HTTP auth level to `FUNCTION`, the endpoints are
-> anonymous, so don't publish the code to a public URL before that.
+> The app's API needs a function key by default (`AUTH_LEVEL`, default `function`);
+> only `/api/ui` is public.
 
 ## Files
 

@@ -221,11 +221,13 @@ Ai-Code-Reviewer/
 - [x] Phase 3 — Static analysis + LLM (branch `phase-3-static-analysis`)
 - [x] Phase 4 — Caching (branch `phase-4-caching`)
 - [x] Phase 5 — Web UI (branch `phase-5-web-ui`)
-- [ ] Phase 6 — Azure deployment — **pending Azure access** (skipped for now)
+- [~] Phase 6 — Azure deployment: code ready on branch `phase-6-azure-deploy` (auth level,
+  deploy/cleanup scripts); **running it is pending Azure access**
 - [x] Phase 7 — Blob trigger, done locally with Azurite (branch `phase-7-blob-trigger`);
   checking it on real Azure Storage is **pending Azure access**
 - [~] Phase 8 — GitHub Actions: CI workflow done (branch `phase-8-ci`); PR review bot
-  (`pr-review.yml`) — **pending Azure access** (needs the deployed function from Phase 6)
+  written and tested offline (branch `phase-6-azure-deploy`); **live test pending** the
+  Phase 6 deploy and the `REVIEWER_URL`/`REVIEWER_KEY` secrets
 - [x] Phase 9 — Bicep IaC (branch `phase-9-bicep`): written and compiled in CI, **not deployed**
 - [x] Phase 10 — Portfolio polish (branch `phase-10-polish`)
 
@@ -303,7 +305,22 @@ Ai-Code-Reviewer/
   `AzureWebJobsStorage=UseDevelopmentStorage=true AZURE_STORAGE_CONNECTION_STRING=... func start`.
   Verified: `scripts/upload_blob.py samples/buggy.py` → report in Azurite with B605,
   B105 and the ZeroDivisionError; re-upload reuses the cached report.
-- Still to do when Azure access is available: Phase 6 (deploy script, `FUNCTION` auth
+- Phase 6 + 8 prep (2026-12-20, GitHub access only, still no Azure): `AUTH_LEVEL` setting
+  (default `function`; local `func start` ignores keys anyway), `/api/ui` always
+  anonymous. `scripts/deploy-azure.sh` creates RG, storage (+4 containers via
+  `az storage container-rm`, no key needed), Linux Consumption app (no App Insights),
+  sets app settings from a temp JSON file (`--settings @file`, `-o none`) so secrets are
+  never on a command line or printed, publishes, smoke-tests. `scripts/cleanup-azure.sh`
+  asks for the RG name typed back. `review.sh` takes `FUNC_KEY` (sent via `-H @-`).
+  Bicep also sets `AUTH_LEVEL=function`. `.gitattributes` keeps `*.sh` LF.
+  PR bot = `scripts/pr_review.py` (stdlib only, tested with mocks): lists PR files via
+  the API, reviews up to 15 code files (retries 429/5xx), edits one marker comment,
+  exits 1 on any High; skips with a notice when the secrets are missing (so it passes
+  until deploy). `az functionapp keys list` gives the key for `REVIEWER_KEY`.
+- Still to do when Azure access is available: run `scripts/deploy-azure.sh` (check that
+  Linux Consumption + Python 3.12 can still be created in the region; otherwise Flex
+  Consumption), add the two GitHub secrets, open a test PR, check the blob trigger on
+  Azure Storage. Older list: Phase 6 (deploy script, `FUNCTION` auth
   except `/api/ui`, publish, cleanup script), a live check of the blob trigger on Azure
   Storage, Phase 8 part 2 (`pr-review.yml` + `REVIEWER_URL`/`REVIEWER_KEY` secrets), then
   update the README "Deploy to Azure" status and Future work.
