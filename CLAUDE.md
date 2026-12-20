@@ -324,8 +324,8 @@ Ai-Code-Reviewer/
   (2) Azure for Students has a region policy allowing only eastasia, austriaeast,
   koreacentral, japaneast and indiasouthcentral, so the default `centralindia` fails
   with `RequestDisallowedByAzure`; the script's default is still `centralindia`, so use
-  `LOCATION=japaneast` on a fresh run. An empty `rg-ai-reviewer` (centralindia) was left
-  from the failed first try: delete it with `az group delete -n rg-ai-reviewer`.
+  `LOCATION=japaneast` on a fresh run (the empty `rg-ai-reviewer` group left by the
+  failed first try was deleted).
   (3) `az` is not on Git Bash's PATH: `export PATH="$PATH:/c/Program Files/Microsoft SDKs/Azure/CLI2/wbin"`.
   Linux Consumption works but Azure says it ends 2028-09-30; Flex Consumption is the
   recommended plan for new apps (future work).
@@ -337,5 +337,4 @@ Ai-Code-Reviewer/
   (`assert`) is now dropped for test files in `analyzers.py`. Reviews are cached by code
   hash, so unchanged files keep their old cached report until `?force=true` or an edit.
   The Function App was republished with `func azure functionapp publish`.
-- Still to do: merge the PR, optionally delete the empty `rg-ai-reviewer` group
-  (centralindia), set an Azure budget alert, consider Flex Consumption.
+- Still to do: merge the PR, set an Azure budget alert, consider Flex Consumption.
