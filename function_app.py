@@ -1,41 +1,95 @@
 """
 AI Code Review Assistant - Azure Functions (Python v2 model), free-tier version.
 
-POST /api/review-code   {"filename": "x.py", "code_content": "..."}
+POST /api/review-code[?force=true]   {"filename": "x.py", "code_content": "..."}
 GET  /api/get-report?report_filename=...
+GET  /api/ui                               simple web page (ui.html)
+Blob trigger: a file uploaded to the incoming-code container is reviewed and
+its report is written to review-reports (event-driven, no HTTP call needed).
 """
 
-import datetime
 import json
 import logging
 import os
 import re
-import uuid
+from pathlib import Path
 
 import azure.functions as func
 
 import llm
+import pipeline
 import storage
+from schemas import SEVERITIES
+from utils import safe_name
 
-# ANONYMOUS locally. When you deploy to Azure, change to func.AuthLevel.FUNCTION
-# so callers need a key.
-app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 
-MAX_CODE_CHARS = 50_000
+def http_auth_level() -> func.AuthLevel:
+    """Auth level for the API endpoints, from the AUTH_LEVEL setting.
+
+    Default "function": on Azure, callers must send a function key (header
+    x-functions-key or ?code=). The local host (func start) never checks keys,
+    so local use needs no key either way. AUTH_LEVEL=anonymous opens the API to
+    anyone with the URL (and spends your LLM quota), so use it only on purpose.
+    """
+    value = os.environ.get("AUTH_LEVEL", "function").strip().lower()
+    if value == "anonymous":
+        return func.AuthLevel.ANONYMOUS
+    if value not in ("", "function"):
+        logging.warning("Unknown AUTH_LEVEL %r, using 'function'", value)
+    return func.AuthLevel.FUNCTION
+
+
+app = func.FunctionApp(http_auth_level=http_auth_level())
+
+# The Azure SDK logs every HTTP response at INFO (including expected 404s from
+# cache misses); keep the function logs readable.
+logging.getLogger("azure.core.pipeline.policies.http_logging_policy").setLevel(logging.WARNING)
+
+MAX_CODE_CHARS = pipeline.MAX_CODE_CHARS
 REPORT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]+\.json$")
-
-
-def safe_name(filename: str) -> str:
-    """Keep only a safe base name so nobody can write to odd paths."""
-    name = os.path.basename(filename.replace("\\", "/"))
-    name = re.sub(r"[^A-Za-z0-9._-]", "_", name)
-    return name[:100] or "file"
+UI_PAGE = Path(__file__).parent / "ui.html"
+INCOMING_CONTAINER = "incoming-code"
 
 
 def json_response(body: dict, status: int = 200) -> func.HttpResponse:
     return func.HttpResponse(
         json.dumps(body, indent=2), status_code=status, mimetype="application/json"
     )
+
+
+def summarize(report: dict, report_filename: str, cached: bool) -> dict:
+    """Build the API response from a saved report (fresh or from the cache)."""
+    response = {
+        "status": "success",
+        "filename": report["filename"],
+        "report_filename": report_filename,
+        "cached": cached,
+        "parse_error": report["parse_error"],
+        "static_analysis": report.get("static_analysis"),
+    }
+    review = report.get("review")
+    if review:
+        counts = {s: 0 for s in SEVERITIES}
+        for issue in review["issues"]:
+            counts[issue["severity"]] += 1
+        response.update(
+            summary=review["summary"],
+            strengths=review.get("strengths", []),
+            score=review["score"],
+            severity_counts=counts,
+            issues=review["issues"],
+        )
+    else:
+        raw = report.get("raw_review", "")
+        response.update(
+            summary=raw[:500] + ("..." if len(raw) > 500 else ""),
+            strengths=[],
+            score=None,
+            severity_counts=None,
+            # The LLM reply was unusable, but the tool findings are still real.
+            issues=report.get("static_findings", []),
+        )
+    return response
 
 
 @app.route(route="review-code", methods=["POST"])
@@ -55,41 +109,19 @@ def review_code(req: func.HttpRequest) -> func.HttpResponse:
         )
 
     name = safe_name(filename)
-    now = datetime.datetime.now(datetime.timezone.utc)
-    review_id = f"{now.strftime('%Y%m%d_%H%M%S')}-{uuid.uuid4().hex[:8]}"
+    # ?force=true skips the cache and always asks the LLM again.
+    force = req.params.get("force", "").lower() in ("1", "true", "yes")
 
     try:
-        storage.save(storage.CODE_CONTAINER, f"{review_id}/{name}", code_content)
-
-        review_text, usage = llm.review(name, code_content)
-
-        report = {
-            "review_id": review_id,
-            "filename": name,
-            "review_timestamp": now.isoformat(),
-            "model": os.environ.get("LLM_MODEL"),
-            "review_content": review_text,
-            "metadata": {
-                "code_length": len(code_content),
-                "file_type": name.rsplit(".", 1)[-1] if "." in name else "unknown",
-            },
-            "usage": usage,
-        }
-        report_filename = f"{review_id}-{name}.json"
-        storage.save(storage.REPORT_CONTAINER, report_filename, json.dumps(report, indent=2))
+        report_filename, report, cached = pipeline.run_review(name, code_content, force)
+    except llm.LLMUnavailable as exc:
+        logging.warning("LLM unavailable after retries: %s", exc)
+        return json_response({"error": "LLM temporarily unavailable, try again"}, 503)
     except Exception:
         logging.exception("Code review failed")
         return json_response({"error": "Review failed. Check the function logs."}, 500)
 
-    summary = review_text[:500] + ("..." if len(review_text) > 500 else "")
-    return json_response(
-        {
-            "status": "success",
-            "filename": name,
-            "report_filename": report_filename,
-            "review_summary": summary,
-        }
-    )
+    return json_response(summarize(report, report_filename, cached))
 
 
 @app.route(route="get-report", methods=["GET"])
@@ -105,3 +137,72 @@ def get_report(req: func.HttpRequest) -> func.HttpResponse:
         logging.exception("Report retrieval failed")
         return json_response({"error": "Could not read report. Check the function logs."}, 500)
     return json_response(json.loads(data))
+
+
+# Always anonymous: the page itself holds no data. To review code, the user
+# pastes a function key into the page, which sends it as x-functions-key.
+@app.route(route="ui", methods=["GET"], auth_level=func.AuthLevel.ANONYMOUS)
+def ui(req: func.HttpRequest) -> func.HttpResponse:
+    """Serve the single-page web UI. It calls /api/review-code from the browser."""
+    return func.HttpResponse(
+        UI_PAGE.read_text(encoding="utf-8"),
+        mimetype="text/html",
+        charset="utf-8",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+def review_uploaded_blob(blob: func.InputStream) -> None:
+    """Event-driven review: upload a file to incoming-code, get a report in review-reports.
+
+    Files that are not UTF-8 text, empty or too large are skipped with a log line.
+    LLMUnavailable is NOT caught: the Functions runtime then retries the blob
+    (5 attempts by default) before moving it to the poison queue.
+    """
+    blob_path = blob.name or ""  # e.g. "incoming-code/project/app.py"
+    name = safe_name(blob_path)
+    try:
+        code = blob.read().decode("utf-8-sig")  # -sig drops a Windows BOM if present
+    except UnicodeDecodeError:
+        logging.warning("Skipping %s: not UTF-8 text", blob_path)
+        return
+    if not code.strip():
+        logging.warning("Skipping %s: empty file", blob_path)
+        return
+    if len(code) > MAX_CODE_CHARS:
+        logging.warning("Skipping %s: longer than %d characters", blob_path, MAX_CODE_CHARS)
+        return
+
+    report_filename, _, cached = pipeline.run_review(
+        name, code, extra={"trigger": "blob", "source_blob": blob_path}
+    )
+    logging.info(
+        "Reviewed %s -> %s/%s%s",
+        blob_path,
+        storage.REPORT_CONTAINER,
+        report_filename,
+        " (cached: identical code was reviewed before)" if cached else "",
+    )
+
+
+def blob_trigger_enabled() -> bool:
+    """The blob trigger needs a storage account (Azurite locally, or Azure).
+
+    With AzureWebJobsStorage empty the Functions host refuses to start if any
+    non-HTTP trigger exists, so in that case we register only the HTTP endpoints.
+    Identity-based settings (AzureWebJobsStorage__accountName etc.) also count.
+    Case-insensitive because Windows upper-cases environment variable names.
+    """
+    return any(
+        value
+        for key, value in os.environ.items()
+        if key.lower().startswith("azurewebjobsstorage")
+    )
+
+
+if blob_trigger_enabled():
+    app.blob_trigger(
+        arg_name="blob",
+        path=INCOMING_CONTAINER + "/{name}",
+        connection="AzureWebJobsStorage",
+    )(review_uploaded_blob)

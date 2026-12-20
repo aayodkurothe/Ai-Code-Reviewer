@@ -1,0 +1,23 @@
+# Files NOT uploaded by `func azure functionapp publish`.
+# The app needs only: *.py, ui.html, host.json, requirements.txt.
+.git*
+.github/
+.venv/
+.vscode/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+tests/
+docs/
+infra/
+scripts/
+samples/
+local.settings.json
+local.settings.sample.json
+requirements-dev.txt
+pytest.ini
+ruff.toml
+CLAUDE.md
+README.md
+LICENSE
+.azure-names.env*

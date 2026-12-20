@@ -216,16 +216,125 @@ Ai-Code-Reviewer/
 ## 7. Progress (Claude: update this after every phase)
 
 - [x] Base version working locally (Gemini + local storage)
-- [ ] Phase 1 — Cleanup and tests
-- [ ] Phase 2 — Structured JSON output
-- [ ] Phase 3 — Static analysis + LLM
-- [ ] Phase 4 — Caching
-- [ ] Phase 5 — Web UI
-- [ ] Phase 6 — Azure deployment
-- [ ] Phase 7 — Blob trigger
-- [ ] Phase 8 — GitHub Actions
-- [ ] Phase 9 — Bicep IaC
-- [ ] Phase 10 — Portfolio polish
+- [x] Phase 1 — Cleanup and tests (branch `phase-1-cleanup-tests`)
+- [x] Phase 2 — Structured JSON output (branch `phase-2-structured-json`)
+- [x] Phase 3 — Static analysis + LLM (branch `phase-3-static-analysis`)
+- [x] Phase 4 — Caching (branch `phase-4-caching`)
+- [x] Phase 5 — Web UI (branch `phase-5-web-ui`)
+- [x] Phase 6 — Azure deployment: deployed 2026-12-20 (branch `phase-6-azure-deploy`);
+  live review of `samples/buggy.py` works and the report is in Blob Storage
+- [x] Phase 7 — Blob trigger: done locally with Azurite (branch `phase-7-blob-trigger`)
+  and verified on real Azure Storage (2026-12-20)
+- [x] Phase 8 — GitHub Actions: CI workflow (branch `phase-8-ci`) and PR review bot
+  (branch `phase-6-azure-deploy`); live on PR #10 with the `REVIEWER_URL`/`REVIEWER_KEY` secrets
+- [x] Phase 9 — Bicep IaC (branch `phase-9-bicep`): written and compiled in CI, **not deployed**
+- [x] Phase 10 — Portfolio polish (branch `phase-10-polish`)
 
 ### Notes / changes from plan
-- (none yet)
+- Phase 1: tests import `function_app` directly (the `azure-functions` package is in the
+  venv) and call the handlers with `func.HttpRequest`, so the endpoints are tested too.
+  `tests/conftest.py` points storage at a temp folder and sets fake LLM settings.
+- Phase 1: the installed `openai` package uses `httpx2`, not `httpx`; tests build fake
+  timeout errors with it. `LLMUnavailable` is raised for timeouts, connection errors,
+  429 and 5xx after the client's own 3 retries.
+- Phase 1: if an old `func start` is still holding port 7071, run
+  `func start --port 7072` and `FUNC_URL=http://localhost:7072 bash scripts/review.sh ...`.
+- Phase 2: Gemini's OpenAI endpoint accepts `response_format={"type": "json_object"}`
+  (checked live with `gemini-flash-lite-latest`); fence stripping is kept as a fallback.
+  Code is sent with line-number prefixes (`  12| ...`) so the model's `line` values are
+  accurate. Severity/category case is normalised (`"high"` → `"High"`).
+- Phase 2: the API response field `review_summary` was replaced by `summary`, `score`,
+  `severity_counts`, `issues` and `parse_error`. Saved reports have `review` (validated
+  object) and, only on parse failure, `raw_review`.
+- Phase 3: ruff and bandit are in `requirements.txt` (they must run on Azure too) and
+  are run as `python -m ruff` / `python -m bandit` so no PATH setup is needed. Ruff uses
+  rules `E4,E7,E9,F,B` with `--isolated` (no line-length noise).
+- Phase 3: the local Functions host sets `PYTHONPATH` with `:` separators on Windows,
+  which made bandit crash. `analyzers._child_env()` rebuilds `PYTHONPATH` from the
+  worker's `sys.path` with `os.pathsep`, which also keeps Azure's `.python_packages`.
+- Phase 3: tool findings are never lost: if the LLM drops one, `llm.merge_static_findings`
+  adds the tool's version back (covered = same line and same source or category). On
+  `parse_error` the response still returns the tool findings. `.gitignore` `data/` was
+  anchored to `/data/` so `tests/data/` fixtures are tracked.
+- Phase 4: the cache key also includes the file extension (it decides whether ruff/bandit
+  run), so it is SHA-256 of model + extension + code. Index entries live in a separate
+  `review-cache` container (auto-created; Phase 6 deploy should create it too) as
+  `<hash>.json` → `{"report_filename": ...}`. Parse-error results are not cached. Reports
+  now store `code_sha256`. Responses have `"cached": true|false`.
+- Phase 5: `GET /api/ui` serves `ui.html` (read from next to `function_app.py`, so it
+  must be deployed with the app). The response now also includes `strengths`. The page
+  has an optional "Function key" field (sent as `x-functions-key`, stored in the
+  browser's localStorage) ready for Phase 6, and a "force" checkbox for `?force=true`.
+  Checked in Chrome against the local host: buggy.py renders score, summary, strengths
+  and High/Low groups with bandit/llm source badges.
+- Phases 6 and 7 skipped on 2026-12-15 at the user's request: Azure access is pending.
+  Phases 8 (CI only), 9 (Bicep written, not deployed) and 10 were done before them.
+- Phase 8: `ci.yml` runs `ruff check` + `pytest` on Python 3.11, 3.12 and 3.13 for every
+  PR and for pushes to `main`; no secrets needed. A project `ruff.toml` pins the lint
+  rules (`E4,E7,E9,F,B`) because a global ruff config on the dev machine enables many
+  more. `pr-review.yml` is left for after Phase 6 (needs `REVIEWER_URL`/`REVIEWER_KEY`).
+- Phase 9: `infra/main.bicep` + `infra/main.bicepparam` (the key comes from the
+  `LLM_API_KEY` env var via `readEnvironmentVariable`, never a file). Also creates the
+  `review-cache` (Phase 4) and `incoming-code` (Phase 7) containers. `az`/Bicep are not
+  installed on the dev machine, so the CI job `bicep` compiles both files on GitHub's
+  runner instead (no login). Usage is in `infra/README.md`. Microsoft now recommends
+  Flex Consumption for new apps; the template keeps Linux Consumption (Y1) per the plan,
+  so re-check at deploy time. When Phase 6 is done, deploy-azure.sh should match it.
+- Phase 10: README rewritten (problem, features, Mermaid diagram, stack, local + Azure
+  setup, API, screenshot placeholders, limitations, future work). `review.sh` moved to
+  `scripts/review.sh` (new `FORCE=1` option). `docs/sample-report.json` is a real report
+  for `samples/buggy.py`; `docs/sample-response.json` is built from it. Added
+  `.funcignore` so publishing uploads only the app files (keeps `ui.html`).
+  Optional Key Vault + Managed Identity skipped: needs Azure access.
+- Phase 7 (done 2026-12-15, after 8–10, while waiting for Azure access): the review
+  pipeline moved from `function_app.py` to `pipeline.py` so HTTP and blob triggers share
+  it. `review_uploaded_blob` triggers on `incoming-code/{name}` (connection
+  `AzureWebJobsStorage`) and writes `review-reports/<id>-<name>.json` with
+  `"trigger": "blob"` and `"source_blob"`. Non-UTF-8 / empty / oversized blobs are
+  skipped; `LLMUnavailable` is re-raised so the runtime retries (poison queue after 5).
+- Phase 7: with a blob trigger present and `AzureWebJobsStorage` empty, the local host
+  fails at startup ("Secret initialization from Blob storage failed"). So the trigger is
+  only registered when an `AzureWebJobsStorage*` setting is non-empty; without Azurite
+  the app is HTTP-only as before. The check is case-insensitive: Windows upper-cases
+  env var names (`AZUREWEBJOBSSTORAGE`), which a first version missed.
+- Phase 7: Azurite 3.38.0 installed with `npm i -g azurite` (its `.cmd` is in
+  `%APPDATA%\npm`, which is not on Git Bash's PATH). Run with `--skipApiVersionCheck`
+  (the blob SDK is newer than Azurite's API version) and `--location ~/azurite-data`.
+  Env vars override `local.settings.json` in Core Tools, so the test used
+  `AzureWebJobsStorage=UseDevelopmentStorage=true AZURE_STORAGE_CONNECTION_STRING=... func start`.
+  Verified: `scripts/upload_blob.py samples/buggy.py` → report in Azurite with B605,
+  B105 and the ZeroDivisionError; re-upload reuses the cached report.
+- Phase 6 + 8 prep (2026-12-20, GitHub access only, still no Azure): `AUTH_LEVEL` setting
+  (default `function`; local `func start` ignores keys anyway), `/api/ui` always
+  anonymous. `scripts/deploy-azure.sh` creates RG, storage (+4 containers via
+  `az storage container-rm`, no key needed), Linux Consumption app (no App Insights),
+  sets app settings from a temp JSON file (`--settings @file`, `-o none`) so secrets are
+  never on a command line or printed, publishes, smoke-tests. `scripts/cleanup-azure.sh`
+  asks for the RG name typed back. `review.sh` takes `FUNC_KEY` (sent via `-H @-`).
+  Bicep also sets `AUTH_LEVEL=function`. `.gitattributes` keeps `*.sh` LF.
+  PR bot = `scripts/pr_review.py` (stdlib only, tested with mocks): lists PR files via
+  the API, reviews up to 15 code files (retries 429/5xx), edits one marker comment,
+  exits 1 on any High; skips with a notice when the secrets are missing (so it passes
+  until deploy). `az functionapp keys list` gives the key for `REVIEWER_KEY`.
+- Phase 6 deployed (2026-12-20, subscription "Azure for Students"): the app is
+  `aireview-func-c75b79` in resource group `rg-ai-reviewer-jp`, `japaneast`, Linux
+  Consumption, Python 3.12 (remote build). Things that differed from the plan:
+  (1) a new subscription has `Microsoft.Storage` and `Microsoft.Web` unregistered
+  (`SubscriptionNotFound`); fixed once with `az provider register`.
+  (2) Azure for Students has a region policy allowing only eastasia, austriaeast,
+  koreacentral, japaneast and indiasouthcentral, so the default `centralindia` fails
+  with `RequestDisallowedByAzure`; the script's default is still `centralindia`, so use
+  `LOCATION=japaneast` on a fresh run (the empty `rg-ai-reviewer` group left by the
+  failed first try was deleted).
+  (3) `az` is not on Git Bash's PATH: `export PATH="$PATH:/c/Program Files/Microsoft SDKs/Azure/CLI2/wbin"`.
+  Linux Consumption works but Azure says it ends 2028-09-30; Flex Consumption is the
+  recommended plan for new apps (future work).
+- Phase 7 on Azure: uploading `blob-proof.py` to `incoming-code` produced a report in
+  `review-reports` within ~10 minutes (Consumption polls slowly). Re-uploading code that
+  was already reviewed reuses the cached report, so no new file appears.
+- Phase 8 live (2026-12-20): PR #10 got the bot comment. The first run failed on a false
+  High from the LLM (it misread a correct slice); fixed by clearer code. Bandit B101
+  (`assert`) is now dropped for test files in `analyzers.py`. Reviews are cached by code
+  hash, so unchanged files keep their old cached report until `?force=true` or an edit.
+  The Function App was republished with `func azure functionapp publish`.
+- Still to do: merge the PR, set an Azure budget alert, consider Flex Consumption.

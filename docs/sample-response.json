@@ -1,0 +1,50 @@
+{
+  "status": "success",
+  "filename": "buggy.py",
+  "report_filename": "20261214_193942-98d09222-buggy.py.json",
+  "cached": false,
+  "parse_error": false,
+  "static_analysis": {
+    "ruff": "ok",
+    "bandit": "ok"
+  },
+  "summary": "The provided code contains critical security vulnerabilities, including a severe command injection flaw and a hardcoded password, alongside a potential ZeroDivisionError bug for empty inputs. While the code is concise, it lacks basic input validation and secure configuration management. Addressing these issues is essential before using this code in any environment.",
+  "strengths": [
+    "The function logic for calculating an average is straightforward and clean when valid data is provided."
+  ],
+  "score": 25,
+  "severity_counts": {
+    "High": 2,
+    "Medium": 0,
+    "Low": 1
+  },
+  "issues": [
+    {
+      "severity": "High",
+      "category": "security",
+      "line": 10,
+      "title": "B605: start process with a shell / Command Injection",
+      "explanation": "Passing untrusted input directly from input() into os.system allows arbitrary shell command execution, which can lead to complete system compromise.",
+      "suggestion": "Avoid using os.system with shell=True and untrusted input. If system commands must be run, use the subprocess module with a list of arguments and shell=False.",
+      "source": "bandit"
+    },
+    {
+      "severity": "High",
+      "category": "bug",
+      "line": 5,
+      "title": "ZeroDivisionError on empty list",
+      "explanation": "If the 'nums' list is empty, len(nums) will be 0, causing a ZeroDivisionError when dividing by zero.",
+      "suggestion": "Check if the list is empty before performing the division, or handle it gracefully:\n\nif not nums:\n    return 0\nreturn sum(nums) / len(nums)",
+      "source": "llm"
+    },
+    {
+      "severity": "Low",
+      "category": "security",
+      "line": 8,
+      "title": "B105: hardcoded password string",
+      "explanation": "Possible hardcoded password: 'admin123' (bandit confidence: medium)",
+      "suggestion": "Remove hardcoded credentials from the source code and instead load them securely via environment variables or a secret management service.",
+      "source": "bandit"
+    }
+  ]
+}

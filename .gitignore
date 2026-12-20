@@ -223,6 +223,9 @@ __marimo__/
 .streamlit/secrets.toml
 
 local.settings.json
-data/
+/data/
 .venv/
 
+
+# Azure resource names written by scripts/deploy-azure.sh (no secrets, but local only)
+.azure-names.env*

@@ -1,0 +1,8 @@
+# Lint settings for this repo's own code (CI runs `python -m ruff check .`).
+# Same rule set the reviewer applies to submitted files: real errors and likely
+# bugs, not style nitpicks.
+line-length = 100
+extend-exclude = [".venv", "__pycache__"]
+
+[lint]
+select = ["E4", "E7", "E9", "F", "B"]
