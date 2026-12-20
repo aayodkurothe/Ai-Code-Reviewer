@@ -309,9 +309,14 @@ raw tool findings, model name, token usage and a SHA-256 of the code.
 
 ## Screenshots
 
-> _Placeholder: web UI with the review of `samples/buggy.py` (`docs/screenshots/ui.png`)._
+Web UI (`/api/ui`) showing the review of `samples/buggy.py` (score, summary, strengths,
+issues grouped by severity):
 
-> _Placeholder: CI run on a pull request (`docs/screenshots/ci.png`)._
+![Web UI reviewing samples/buggy.py](docs/screenshots/ui.jpg)
+
+The PR review bot's comment on a pull request (one table of issues per changed file):
+
+![PR review bot comment](docs/screenshots/pr-review.jpg)
 
 ## Limitations
 
