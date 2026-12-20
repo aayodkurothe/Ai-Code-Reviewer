@@ -22,9 +22,24 @@ import storage
 from schemas import SEVERITIES
 from utils import safe_name
 
-# ANONYMOUS locally. When you deploy to Azure, change to func.AuthLevel.FUNCTION
-# so callers need a key.
-app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
+
+def http_auth_level() -> func.AuthLevel:
+    """Auth level for the API endpoints, from the AUTH_LEVEL setting.
+
+    Default "function": on Azure, callers must send a function key (header
+    x-functions-key or ?code=). The local host (func start) never checks keys,
+    so local use needs no key either way. AUTH_LEVEL=anonymous opens the API to
+    anyone with the URL (and spends your LLM quota), so use it only on purpose.
+    """
+    value = os.environ.get("AUTH_LEVEL", "function").strip().lower()
+    if value == "anonymous":
+        return func.AuthLevel.ANONYMOUS
+    if value not in ("", "function"):
+        logging.warning("Unknown AUTH_LEVEL %r, using 'function'", value)
+    return func.AuthLevel.FUNCTION
+
+
+app = func.FunctionApp(http_auth_level=http_auth_level())
 
 # The Azure SDK logs every HTTP response at INFO (including expected 404s from
 # cache misses); keep the function logs readable.
@@ -124,7 +139,9 @@ def get_report(req: func.HttpRequest) -> func.HttpResponse:
     return json_response(json.loads(data))
 
 
-@app.route(route="ui", methods=["GET"])
+# Always anonymous: the page itself holds no data. To review code, the user
+# pastes a function key into the page, which sends it as x-functions-key.
+@app.route(route="ui", methods=["GET"], auth_level=func.AuthLevel.ANONYMOUS)
 def ui(req: func.HttpRequest) -> func.HttpResponse:
     """Serve the single-page web UI. It calls /api/review-code from the browser."""
     return func.HttpResponse(

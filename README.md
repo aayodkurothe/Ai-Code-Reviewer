@@ -39,9 +39,14 @@ or return text a program can't use. This project uses both:
   on the free Azurite emulator.
 - **Storage that works anywhere**: Azure Blob Storage when configured, otherwise a local
   folder (kept outside the repo so the Functions host doesn't restart mid-request).
-- **Tested and CI'd**: 71 offline tests (LLM and tools mocked), ruff lint, Python
-  3.11–3.13 matrix, plus a Bicep compile check on every pull request.
-- **Infrastructure as Code**: Bicep template for the Azure resources.
+- **Secure by default**: the API needs a function key on Azure (`AUTH_LEVEL`
+  setting); only the web UI page is public.
+- **Pull request bot**: a GitHub Action sends the changed code files of a PR to the
+  deployed reviewer, posts one comment with a table of issues, and fails the check on
+  any High issue.
+- **Tested and CI'd**: 92 offline tests (LLM, tools and GitHub API mocked), ruff lint,
+  Python 3.11–3.13 matrix, plus a Bicep compile check on every pull request.
+- **Infrastructure as Code**: a Bicep template and an equivalent `az` deploy script.
 
 ## Architecture
 
@@ -101,10 +106,12 @@ Switching LLM provider only takes three settings (`LLM_API_KEY`, `LLM_BASE_URL`,
 ├── samples/buggy.py       # file with planted bugs
 ├── scripts/review.sh      # send a file to the function with curl
 ├── scripts/upload_blob.py # upload a file to incoming-code and wait for its report
+├── scripts/deploy-azure.sh / cleanup-azure.sh   # create / delete the Azure resources
+├── scripts/pr_review.py   # the PR review bot (run by pr-review.yml)
 ├── tests/                 # pytest suite (offline)
 ├── infra/                 # Bicep template + parameters
 ├── docs/                  # sample report and API response
-└── .github/workflows/     # CI
+└── .github/workflows/     # ci.yml (lint + tests), pr-review.yml (PR bot)
 ```
 
 ## Run it locally (free)
@@ -194,23 +201,55 @@ python -m ruff check .
 
 ## Deploy to Azure
 
-> **Status:** the Bicep template is written and compiled in CI but **not deployed yet**
-> (Azure access pending). The deploy script and function-key auth are the next step; the
-> blob trigger already works locally with Azurite. See [Future work](#future-work).
+> **Status:** `scripts/deploy-azure.sh` has been run on a real subscription (Azure for
+> Students): the live endpoint reviews files, reports land in Blob Storage and the blob
+> trigger works. The Bicep template is compiled in CI but not deployed.
+> Azure for Students only allows some regions: use `LOCATION=japaneast bash scripts/deploy-azure.sh`.
+> On a new subscription, register the providers once:
+> `az provider register -n Microsoft.Storage; az provider register -n Microsoft.Web`.
 
-`infra/main.bicep` creates a storage account (with `code-files`, `review-reports`,
-`review-cache` and `incoming-code` containers), a Linux Consumption plan and the Function
-App with its settings. No Azure OpenAI, no paid tiers.
+Everything fits in free tiers: a storage account (`code-files`, `review-reports`,
+`review-cache`, `incoming-code` containers) and a Linux Consumption Function App.
+No Azure OpenAI, no Application Insights. Use **one** of the two ways:
 
 ```bash
-az login
+az login                              # your own login
+bash scripts/deploy-azure.sh          # asks before creating anything
+```
+
+The script reads the LLM key from `local.settings.json` (never printed), creates or
+updates the resources, sets the app settings (`AUTH_LEVEL=function`), publishes the code
+with `func azure functionapp publish`, and smoke-tests the live URL with the function
+key. Names are saved in the git-ignored `.azure-names.env`, so re-running it updates the
+same resources. `bash scripts/cleanup-azure.sh` deletes the whole resource group.
+
+Or declaratively with Bicep ([infra/README.md](infra/README.md)):
+
+```bash
 az group create --name rg-ai-reviewer --location centralindia
 export LLM_API_KEY=...   # read from local.settings.json; never commit it
 az deployment group create -g rg-ai-reviewer -f infra/main.bicep -p infra/main.bicepparam
 func azure functionapp publish <functionAppName> --python
 ```
 
-Full steps, clean-up and budget alerts: [infra/README.md](infra/README.md).
+Set a budget alert before deploying: Azure Portal → **Cost Management → Budgets**,
+e.g. 1 USD/month with alerts at 50% and 100%.
+
+### Pull request bot
+
+`.github/workflows/pr-review.yml` runs on every pull request. Once the app is deployed,
+add two repository secrets (**Settings → Secrets and variables → Actions → New
+repository secret**):
+
+| Secret | Value |
+|---|---|
+| `REVIEWER_URL` | `https://<function-app>.azurewebsites.net` (`FUNC_URL` in `.azure-names.env`) |
+| `REVIEWER_KEY` | `az functionapp keys list -g <rg> -n <app> --query functionKeys.default -o tsv` |
+
+Until they exist the job passes with a "skipping" notice (PRs from forks are skipped
+too: GitHub doesn't give them secrets). The bot reviews up to 15 changed `.py`, `.js`,
+`.ts`, `.java` and `.go` files, keeps one comment up to date across pushes, and fails
+the check if any issue is **High**.
 
 ## API
 
@@ -218,7 +257,12 @@ Full steps, clean-up and budget alerts: [infra/README.md](infra/README.md).
 |---|---|---|
 | `POST` | `/api/review-code[?force=true]` | Review a file. Body: `{"filename": "...", "code_content": "..."}` |
 | `GET` | `/api/get-report?report_filename=...` | Full saved report |
-| `GET` | `/api/ui` | Web UI |
+| `GET` | `/api/ui` | Web UI (always public) |
+
+On Azure, `review-code` and `get-report` need the function key: header
+`x-functions-key: <key>` (or `?code=<key>`). Locally, `func start` never checks keys.
+`AUTH_LEVEL=anonymous` turns the key off, but anyone with the URL could then spend your
+LLM quota.
 
 ```bash
 curl -X POST http://localhost:7071/api/review-code \
@@ -258,6 +302,7 @@ raw tool findings, model name, token usage and a SHA-256 of the code.
 | Status | Meaning |
 |---|---|
 | 400 | Body is not JSON, or `filename` / `code_content` missing |
+| 401 | Missing or wrong function key (Azure only) |
 | 413 | Code longer than 50,000 characters |
 | 503 | LLM unavailable after retries (rate limit, timeout, provider 5xx). Try again |
 | 500 | Unexpected error (details only in the function logs) |
@@ -274,8 +319,8 @@ raw tool findings, model name, token usage and a SHA-256 of the code.
   take roughly 5–20 seconds. LLM findings can be wrong, so treat them as suggestions.
 - **Static analysis is Python-only**; other languages get an LLM-only review.
 - **One file at a time**: no cross-file context, max 50,000 characters.
-- **No authentication yet**: endpoints are anonymous, which is fine locally. Function-key
-  auth comes with the Azure deployment.
+- **Shared function key**: anyone holding the key can use the API; there are no
+  per-user accounts or quotas. Rotate the key if it leaks.
 - **Cache never expires**: a changed prompt needs `?force=true` to refresh old results.
   Re-uploading identical code to `incoming-code` reuses the cached report, so no new
   report file appears.
@@ -284,10 +329,10 @@ raw tool findings, model name, token usage and a SHA-256 of the code.
 
 ## Future work
 
-- Azure deployment script with function-key auth, then run the blob trigger against the
-  real storage account (Event Grid-based blob trigger for faster pickup).
-- GitHub Action that reviews changed files in a pull request, posts a comment, and fails
-  the check on High issues.
+- Turn on the PR bot (add the `REVIEWER_URL` / `REVIEWER_KEY` secrets and open a test PR).
+- Move from Linux Consumption (retiring 2028) to Flex Consumption.
+- Event Grid-based blob trigger for faster pickup.
+- Inline PR review comments on the changed lines instead of one summary comment.
 - Key Vault reference for the API key with a managed identity.
 - Flex Consumption plan (Microsoft's recommended plan for new function apps).
 - More analyzers (ESLint, Semgrep) for other languages; cache expiry; multi-file reviews.

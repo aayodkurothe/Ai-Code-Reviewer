@@ -123,6 +123,7 @@ resource functionApp 'Microsoft.Web/sites@2023-12-01' = {
         { name: 'LLM_API_KEY', value: llmApiKey }
         { name: 'LLM_BASE_URL', value: llmBaseUrl }
         { name: 'LLM_MODEL', value: llmModel }
+        { name: 'AUTH_LEVEL', value: 'function' } // API needs a key; /api/ui stays public
       ]
     }
   }

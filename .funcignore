@@ -20,3 +20,4 @@ ruff.toml
 CLAUDE.md
 README.md
 LICENSE
+.azure-names.env*

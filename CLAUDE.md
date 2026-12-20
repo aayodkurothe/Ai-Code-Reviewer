@@ -221,11 +221,12 @@ Ai-Code-Reviewer/
 - [x] Phase 3 — Static analysis + LLM (branch `phase-3-static-analysis`)
 - [x] Phase 4 — Caching (branch `phase-4-caching`)
 - [x] Phase 5 — Web UI (branch `phase-5-web-ui`)
-- [ ] Phase 6 — Azure deployment — **pending Azure access** (skipped for now)
-- [x] Phase 7 — Blob trigger, done locally with Azurite (branch `phase-7-blob-trigger`);
-  checking it on real Azure Storage is **pending Azure access**
-- [~] Phase 8 — GitHub Actions: CI workflow done (branch `phase-8-ci`); PR review bot
-  (`pr-review.yml`) — **pending Azure access** (needs the deployed function from Phase 6)
+- [x] Phase 6 — Azure deployment: deployed 2026-12-20 (branch `phase-6-azure-deploy`);
+  live review of `samples/buggy.py` works and the report is in Blob Storage
+- [x] Phase 7 — Blob trigger: done locally with Azurite (branch `phase-7-blob-trigger`)
+  and verified on real Azure Storage (2026-12-20)
+- [x] Phase 8 — GitHub Actions: CI workflow (branch `phase-8-ci`) and PR review bot
+  (branch `phase-6-azure-deploy`); live on PR #10 with the `REVIEWER_URL`/`REVIEWER_KEY` secrets
 - [x] Phase 9 — Bicep IaC (branch `phase-9-bicep`): written and compiled in CI, **not deployed**
 - [x] Phase 10 — Portfolio polish (branch `phase-10-polish`)
 
@@ -303,7 +304,37 @@ Ai-Code-Reviewer/
   `AzureWebJobsStorage=UseDevelopmentStorage=true AZURE_STORAGE_CONNECTION_STRING=... func start`.
   Verified: `scripts/upload_blob.py samples/buggy.py` → report in Azurite with B605,
   B105 and the ZeroDivisionError; re-upload reuses the cached report.
-- Still to do when Azure access is available: Phase 6 (deploy script, `FUNCTION` auth
-  except `/api/ui`, publish, cleanup script), a live check of the blob trigger on Azure
-  Storage, Phase 8 part 2 (`pr-review.yml` + `REVIEWER_URL`/`REVIEWER_KEY` secrets), then
-  update the README "Deploy to Azure" status and Future work.
+- Phase 6 + 8 prep (2026-12-20, GitHub access only, still no Azure): `AUTH_LEVEL` setting
+  (default `function`; local `func start` ignores keys anyway), `/api/ui` always
+  anonymous. `scripts/deploy-azure.sh` creates RG, storage (+4 containers via
+  `az storage container-rm`, no key needed), Linux Consumption app (no App Insights),
+  sets app settings from a temp JSON file (`--settings @file`, `-o none`) so secrets are
+  never on a command line or printed, publishes, smoke-tests. `scripts/cleanup-azure.sh`
+  asks for the RG name typed back. `review.sh` takes `FUNC_KEY` (sent via `-H @-`).
+  Bicep also sets `AUTH_LEVEL=function`. `.gitattributes` keeps `*.sh` LF.
+  PR bot = `scripts/pr_review.py` (stdlib only, tested with mocks): lists PR files via
+  the API, reviews up to 15 code files (retries 429/5xx), edits one marker comment,
+  exits 1 on any High; skips with a notice when the secrets are missing (so it passes
+  until deploy). `az functionapp keys list` gives the key for `REVIEWER_KEY`.
+- Phase 6 deployed (2026-12-20, subscription "Azure for Students"): the app is
+  `aireview-func-c75b79` in resource group `rg-ai-reviewer-jp`, `japaneast`, Linux
+  Consumption, Python 3.12 (remote build). Things that differed from the plan:
+  (1) a new subscription has `Microsoft.Storage` and `Microsoft.Web` unregistered
+  (`SubscriptionNotFound`); fixed once with `az provider register`.
+  (2) Azure for Students has a region policy allowing only eastasia, austriaeast,
+  koreacentral, japaneast and indiasouthcentral, so the default `centralindia` fails
+  with `RequestDisallowedByAzure`; the script's default is still `centralindia`, so use
+  `LOCATION=japaneast` on a fresh run (the empty `rg-ai-reviewer` group left by the
+  failed first try was deleted).
+  (3) `az` is not on Git Bash's PATH: `export PATH="$PATH:/c/Program Files/Microsoft SDKs/Azure/CLI2/wbin"`.
+  Linux Consumption works but Azure says it ends 2028-09-30; Flex Consumption is the
+  recommended plan for new apps (future work).
+- Phase 7 on Azure: uploading `blob-proof.py` to `incoming-code` produced a report in
+  `review-reports` within ~10 minutes (Consumption polls slowly). Re-uploading code that
+  was already reviewed reuses the cached report, so no new file appears.
+- Phase 8 live (2026-12-20): PR #10 got the bot comment. The first run failed on a false
+  High from the LLM (it misread a correct slice); fixed by clearer code. Bandit B101
+  (`assert`) is now dropped for test files in `analyzers.py`. Reviews are cached by code
+  hash, so unchanged files keep their old cached report until `?force=true` or an edit.
+  The Function App was republished with `func azure functionapp publish`.
+- Still to do: merge the PR, set an Azure budget alert, consider Flex Consumption.
