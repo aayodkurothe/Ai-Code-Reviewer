@@ -225,9 +225,8 @@ Ai-Code-Reviewer/
   live review of `samples/buggy.py` works and the report is in Blob Storage
 - [x] Phase 7 — Blob trigger: done locally with Azurite (branch `phase-7-blob-trigger`)
   and verified on real Azure Storage (2026-12-20)
-- [~] Phase 8 — GitHub Actions: CI workflow done (branch `phase-8-ci`); PR review bot
-  written and tested offline (branch `phase-6-azure-deploy`); **live test pending** the
-  `REVIEWER_URL`/`REVIEWER_KEY` GitHub secrets and a test PR
+- [x] Phase 8 — GitHub Actions: CI workflow (branch `phase-8-ci`) and PR review bot
+  (branch `phase-6-azure-deploy`); live on PR #10 with the `REVIEWER_URL`/`REVIEWER_KEY` secrets
 - [x] Phase 9 — Bicep IaC (branch `phase-9-bicep`): written and compiled in CI, **not deployed**
 - [x] Phase 10 — Portfolio polish (branch `phase-10-polish`)
 
@@ -333,5 +332,10 @@ Ai-Code-Reviewer/
 - Phase 7 on Azure: uploading `blob-proof.py` to `incoming-code` produced a report in
   `review-reports` within ~10 minutes (Consumption polls slowly). Re-uploading code that
   was already reviewed reuses the cached report, so no new file appears.
-- Still to do: add GitHub secrets `REVIEWER_URL` (`https://aireview-func-c75b79.azurewebsites.net`)
-  and `REVIEWER_KEY`, open a test PR to check the bot, update the README deploy section.
+- Phase 8 live (2026-12-20): PR #10 got the bot comment. The first run failed on a false
+  High from the LLM (it misread a correct slice); fixed by clearer code. Bandit B101
+  (`assert`) is now dropped for test files in `analyzers.py`. Reviews are cached by code
+  hash, so unchanged files keep their old cached report until `?force=true` or an edit.
+  The Function App was republished with `func azure functionapp publish`.
+- Still to do: merge the PR, optionally delete the empty `rg-ai-reviewer` group
+  (centralindia), set an Azure budget alert, consider Flex Consumption.
